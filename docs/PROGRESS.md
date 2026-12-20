@@ -11,17 +11,17 @@ Status legend: `todo` | `doing` | `done` | `blocked`
 - [x] Framing: whole model fits with margin in every view/size; extreme aspect ratio tests
 - [x] Section view = real boolean cut with capped flat cut face
 - [x] Highlight, transparency, wireframe, bbox all still work
-- [ ] Visual QA: render every example from 6+ angles, fix defects, commit previews
-- [ ] Tests: regression tests for render fixes
+- [x] Visual QA: render every example from 6+ angles, fix defects, commit previews
+- [x] Tests: regression tests for render fixes
 
 ## Phase 2 (P0): Command-driven editor with persistent scene
-- [ ] scene.json format + Scene class with operation log (undo/redo)
-- [ ] CLI: doichi create/add/subtract/union/intersect/move/rotate/scale/rename/duplicate/delete/color/list/info
-- [ ] CLI: doichi screenshot/views/check/export/undo/redo/history/batch
-- [ ] Every command prints short result + clear one-line error with hint
-- [ ] Exit codes: 0 success, 1 validation failure, 2 usage error
-- [ ] --json output where helpful
-- [ ] Remove/demote model.py editing workflow
+- [x] scene.json format + Scene class with operation log (undo/redo)
+- [x] CLI: doichi create/add/subtract/union/intersect/move/rotate/scale/rename/duplicate/delete/color/list/info
+- [x] CLI: doichi screenshot/views/check/export/undo/redo/history/batch
+- [x] Every command prints short result + clear one-line error with hint
+- [x] Exit codes: 0 success, 1 validation failure, 2 usage error
+- [x] --json output where helpful
+- [x] Remove/demote model.py editing workflow
 
 ## Phase 3 (P0): Workspace, projects, live browser viewer
 - [ ] doichi create/use/rename-project/duplicate-project/delete-project/projects

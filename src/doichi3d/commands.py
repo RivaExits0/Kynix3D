@@ -16,11 +16,15 @@ from .scene import Scene, _make_primitive
 SCENE_FILE = "scene.json"
 
 
-def _load_scene(path: str | Path) -> Scene:
+def _load_scene(path: str | Path | None = None) -> Scene:
+    if path is None:
+        path = Path.cwd() / SCENE_FILE
     return Scene.load(path)
 
 
-def _save_scene(scene: Scene, path: str | Path) -> None:
+def _save_scene(scene: Scene, path: str | Path | None = None) -> None:
+    if path is None:
+        path = Path.cwd() / SCENE_FILE
     scene.save(path)
 
 
@@ -92,8 +96,6 @@ def _primitive_args(prim: str, args) -> dict[str, Any]:
 
     if args.at:
         params["at"] = [float(args.at[0]), float(args.at[1]), float(args.at[2])]
-    if prim in ("cylinder", "cone", "pipe") and args.segments:
-        params["segments"] = int(args.segments)
     return params
 
 
