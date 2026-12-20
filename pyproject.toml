@@ -39,6 +39,7 @@ test = ["pytest>=8.0"]
 
 [project.scripts]
 doichi3d = "doichi3d.cli:main"
+doichi = "doichi3d.cli:main"
 
 [project.urls]
 Homepage = "https://github.com/RivaExits0/Doichi3D"

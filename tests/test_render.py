@@ -3,8 +3,13 @@
 import pytest
 
 from doichi3d import DoichiError, Model, box, cylinder
-from doichi3d.render import (_clipped_mesh, contact_sheet, parse_clip,
-                             parse_highlight, render_model)
+from doichi3d.render import (
+    _clipped_mesh,
+    contact_sheet,
+    parse_clip,
+    parse_highlight,
+    render_model,
+)
 
 
 @pytest.fixture()

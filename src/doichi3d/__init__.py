@@ -23,17 +23,17 @@ from .shapes import Shape, box, cone, cylinder, extrude_polygon, sphere, torus
 __version__ = "0.1.0"
 
 __all__ = [
+    "DoichiError",
     "Model",
     "Part",
     "Shape",
-    "DoichiError",
+    "__version__",
     "box",
-    "cylinder",
-    "sphere",
     "cone",
-    "torus",
+    "cylinder",
+    "default_backend_name",
     "extrude_polygon",
     "get_backend",
-    "default_backend_name",
-    "__version__",
+    "sphere",
+    "torus",
 ]

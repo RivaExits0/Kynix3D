@@ -1,0 +1,614 @@
+"""Command layer: every command is verb-first, reads/writes scene.json,
+and prints a short actionable result. Undo/redo via operation log replay.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from .backends import get_backend, requested_backend
+from .errors import DoichiError
+from .scene import Scene, _make_primitive
+
+SCENE_FILE = "scene.json"
+
+
+def _load_scene(path: str | Path) -> Scene:
+    return Scene.load(path)
+
+
+def _save_scene(scene: Scene, path: str | Path) -> None:
+    scene.save(path)
+
+
+def _list_parts(scene: Scene) -> list[str]:
+    return list(scene.parts.keys())
+
+
+# -- init ------------------------------------------------------------------
+
+def cmd_init(args) -> int:
+    target = Path(args.dir or ".") / args.name
+    if target.exists() and any(target.iterdir()):
+        raise DoichiError(f"{target} already exists and is not empty; pick another name")
+    target.mkdir(parents=True, exist_ok=True)
+    scene = Scene(name=args.name, backend=args.backend or "auto")
+    scene.save(target / SCENE_FILE)
+    print(f"created {target}/{SCENE_FILE}")
+    print(f"next: cd {target} && doichi add cube --name body --size 40 20 12")
+    return 0
+
+
+# -- add -------------------------------------------------------------------
+
+def _primitive_args(prim: str, args) -> dict[str, Any]:
+    params: dict[str, Any] = {}
+    if prim in ("cube", "box"):
+        params["size"] = [float(args.size[0]), float(args.size[1]), float(args.size[2])]
+    elif prim == "cylinder":
+        params["radius"] = float(args.radius)
+        params["height"] = float(args.height)
+        params["axis"] = args.axis.upper()
+    elif prim == "sphere":
+        params["radius"] = float(args.radius)
+    elif prim == "cone":
+        params["radius_bottom"] = float(args.radius_bottom)
+        params["radius_top"] = float(args.radius_top)
+        params["height"] = float(args.height)
+        params["axis"] = args.axis.upper()
+    elif prim == "torus":
+        params["major_radius"] = float(args.major_radius)
+        params["minor_radius"] = float(args.minor_radius)
+    elif prim == "polygon":
+        raw = args.points or []
+        pts = []
+        # Accept either a flat list of numbers (x y x y ...) or pairs.
+        flat = []
+        for item in raw:
+            if isinstance(item, (list, tuple)):
+                flat.extend(item)
+            else:
+                flat.append(item)
+        if len(flat) < 6 or len(flat) % 2 != 0:
+            raise DoichiError("polygon needs at least 3 points (x y pairs)")
+        for i in range(0, len(flat), 2):
+            pts.append([float(flat[i]), float(flat[i + 1])])
+        params["points"] = pts
+        params["height"] = float(args.height)
+    elif prim == "wedge":
+        params["length"] = float(args.length)
+        params["width"] = float(args.width)
+        params["height"] = float(args.height)
+    elif prim == "pipe":
+        params["outer_radius"] = float(args.outer_radius)
+        params["inner_radius"] = float(args.inner_radius)
+        params["height"] = float(args.height)
+        params["axis"] = args.axis.upper()
+    else:
+        raise DoichiError(f"unknown primitive {prim!r}")
+
+    if args.at:
+        params["at"] = [float(args.at[0]), float(args.at[1]), float(args.at[2])]
+    if prim in ("cylinder", "cone", "pipe") and args.segments:
+        params["segments"] = int(args.segments)
+    return params
+
+
+def cmd_add(args) -> int:
+    scene = _load_scene(args.scene)
+    if scene.has_part(args.name):
+        raise DoichiError(
+            f"duplicate part name {args.name!r}; existing parts: {scene.part_names()}"
+        )
+    primitive = "cube" if args.primitive == "box" else args.primitive
+    params = _primitive_args(primitive, args)
+    scene.operations.append(
+        {
+            "op": "add",
+            "primitive": primitive,
+            "name": args.name,
+            "params": params,
+            "color": args.color,
+        }
+    )
+    scene.history_index = len(scene.operations)
+    _save_scene(scene, args.scene)
+
+    shapes = _build_all(scene)
+    shape = shapes.get(args.name)
+    if shape is None:
+        print(f"added {args.primitive} '{args.name}'")
+        return 0
+    lo, hi = shape.bbox
+    size = [hi[i] - lo[i] for i in range(3)]
+    print(
+        f"added {args.primitive} '{args.name}' "
+        f"size={size[0]:.2f}x{size[1]:.2f}x{size[2]:.2f}mm "
+        f"at={params.get('at', [0, 0, 0])}"
+    )
+    return 0
+
+
+# -- boolean ---------------------------------------------------------------
+
+def _op_boolean(scene: Scene, args, op: str) -> None:
+    if args.target == args.tool:
+        raise DoichiError(f"cannot {op} a part with itself")
+    if not scene.has_part(args.target):
+        _unknown(scene, args.target)
+    if not scene.has_part(args.tool):
+        _unknown(scene, args.tool)
+    scene.operations.append({"op": op, "target": args.target, "tool": args.tool})
+    scene.parts.pop(args.tool, None)
+    scene.history_index = len(scene.operations)
+    _save_scene(scene, args.scene)
+    print(f"{op}: '{args.target}' {op}ed with '{args.tool}' (tool removed)")
+
+
+def cmd_subtract(args) -> int:
+    scene = _load_scene(args.scene)
+    _op_boolean(scene, args, "subtract")
+    return 0
+
+
+def cmd_union(args) -> int:
+    scene = _load_scene(args.scene)
+    _op_boolean(scene, args, "union")
+    return 0
+
+
+def cmd_intersect(args) -> int:
+    scene = _load_scene(args.scene)
+    _op_boolean(scene, args, "intersect")
+    return 0
+
+
+# -- move / rotate / scale -------------------------------------------------
+
+def cmd_move(args) -> int:
+    scene = _load_scene(args.scene)
+    if not scene.has_part(args.name):
+        _unknown(scene, args.name)
+    by = [float(args.by[0]), float(args.by[1]), float(args.by[2])]
+    scene.operations.append({"op": "move", "name": args.name, "by": by})
+    scene.history_index = len(scene.operations)
+    _save_scene(scene, args.scene)
+    print(f"moved '{args.name}' by {by[0]:.2f} {by[1]:.2f} {by[2]:.2f}mm")
+    return 0
+
+
+def cmd_rotate(args) -> int:
+    scene = _load_scene(args.scene)
+    if not scene.has_part(args.name):
+        _unknown(scene, args.name)
+    pivot = [float(args.pivot[0]), float(args.pivot[1]), float(args.pivot[2])] if args.pivot else None
+    scene.operations.append(
+        {
+            "op": "rotate",
+            "name": args.name,
+            "axis": args.axis.upper(),
+            "deg": float(args.deg),
+            "pivot": pivot,
+        }
+    )
+    scene.history_index = len(scene.operations)
+    _save_scene(scene, args.scene)
+    where = f" around pivot {pivot}" if pivot else " around its center"
+    print(f"rotated '{args.name}' {args.deg}° about {args.axis}{where}")
+    return 0
+
+
+def cmd_scale(args) -> int:
+    scene = _load_scene(args.scene)
+    if not scene.has_part(args.name):
+        _unknown(scene, args.name)
+    factor = float(args.factor)
+    if factor <= 0:
+        raise DoichiError(f"scale factor must be > 0, got {factor}")
+    pivot = [float(args.pivot[0]), float(args.pivot[1]), float(args.pivot[2])] if args.pivot else None
+    scene.operations.append(
+        {"op": "scale", "name": args.name, "factor": factor, "pivot": pivot}
+    )
+    scene.history_index = len(scene.operations)
+    _save_scene(scene, args.scene)
+    where = f" around pivot {pivot}" if pivot else " around origin"
+    print(f"scaled '{args.name}' by {factor}{where}")
+    return 0
+
+
+# -- rename / duplicate / delete / color ----------------------------------
+
+def cmd_rename(args) -> int:
+    scene = _load_scene(args.scene)
+    if not scene.has_part(args.old):
+        _unknown(scene, args.old)
+    if scene.has_part(args.new):
+        raise DoichiError(f"duplicate part name {args.new!r}; existing parts: {scene.part_names()}")
+    scene.operations.append({"op": "rename", "old": args.old, "new": args.new})
+    scene.parts[args.new] = scene.parts.pop(args.old)
+    scene.history_index = len(scene.operations)
+    _save_scene(scene, args.scene)
+    print(f"renamed '{args.old}' -> '{args.new}'")
+    return 0
+
+
+def cmd_duplicate(args) -> int:
+    scene = _load_scene(args.scene)
+    if not scene.has_part(args.old):
+        _unknown(scene, args.old)
+    if scene.has_part(args.new):
+        raise DoichiError(f"duplicate part name {args.new!r}; existing parts: {scene.part_names()}")
+    scene.operations.append({"op": "duplicate", "old": args.old, "new": args.new})
+    scene.parts[args.new] = scene.part_def_from_op(scene.operations[-1])  # type: ignore[attr-defined]
+    scene.history_index = len(scene.operations)
+    _save_scene(scene, args.scene)
+    print(f"duplicated '{args.old}' -> '{args.new}'")
+    return 0
+
+
+def cmd_delete(args) -> int:
+    scene = _load_scene(args.scene)
+    if not scene.has_part(args.name):
+        _unknown(scene, args.name)
+    scene.operations.append({"op": "delete", "name": args.name})
+    del scene.parts[args.name]
+    scene.history_index = len(scene.operations)
+    _save_scene(scene, args.scene)
+    print(f"deleted '{args.name}'")
+    return 0
+
+
+def cmd_color(args) -> int:
+    scene = _load_scene(args.scene)
+    if not scene.has_part(args.name):
+        _unknown(scene, args.name)
+    scene.operations.append({"op": "color", "name": args.name, "color": args.color})
+    scene.history_index = len(scene.operations)
+    _save_scene(scene, args.scene)
+    print(f"colored '{args.name}' {args.color}")
+    return 0
+
+
+# -- list / info -----------------------------------------------------------
+
+def cmd_list(args) -> int:
+    scene = _load_scene(args.scene)
+    shapes = _build_all(scene)
+    if args.json:
+        report = {
+            "name": scene.name,
+            "units": scene.units,
+            "backend": scene.backend,
+            "parts": [
+                {
+                    "name": n,
+                    "size_mm": [round(s.size[i], 4) for i in range(3)],
+                    "volume_mm3": round(s.volume_mm3, 4),
+                }
+                for n, s in shapes.items()
+            ],
+        }
+        print(json.dumps(report, indent=2))
+    else:
+        print(f"scene: {scene.name}  backend: {scene.backend}  parts: {len(shapes)}")
+        for n in scene.part_names():
+            s = shapes[n]
+            lo, hi = s.bbox
+            size = [hi[i] - lo[i] for i in range(3)]
+            print(f"  {n}: {size[0]:.2f}x{size[1]:.2f}x{size[2]:.2f}mm vol={s.volume_mm3:.2f}mm3")
+    return 0
+
+
+def cmd_info(args) -> int:
+    scene = _load_scene(args.scene)
+    if not scene.has_part(args.name):
+        _unknown(scene, args.name)
+    shapes = _build_all(scene)
+    s = shapes[args.name]
+    lo, hi = s.bbox
+    size = [hi[i] - lo[i] for i in range(3)]
+    report = {
+        "name": args.name,
+        "size_mm": [round(v, 4) for v in size],
+        "volume_mm3": round(s.volume_mm3, 4),
+        "area_mm2": round(s.area_mm2, 4),
+        "bbox": {"min": [round(v, 4) for v in lo], "max": [round(v, 4) for v in hi]},
+        "color": scene.parts[args.name].color,
+    }
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(f"part: {args.name}")
+        print(f"  size: {size[0]:.2f}x{size[1]:.2f}x{size[2]:.2f}mm")
+        print(f"  volume: {s.volume_mm3:.2f}mm3  area: {s.area_mm2:.2f}mm2")
+        print(f"  bbox min: ({lo[0]:.2f}, {lo[1]:.2f}, {lo[2]:.2f})")
+        print(f"  bbox max: ({hi[0]:.2f}, {hi[1]:.2f}, {hi[2]:.2f})")
+        if scene.parts[args.name].color:
+            print(f"  color: {scene.parts[args.name].color}")
+    return 0
+
+
+# -- undo / redo / history ------------------------------------------------
+
+def cmd_undo(args) -> int:
+    scene = _load_scene(args.scene)
+    if scene.history_index <= 0:
+        print("nothing to undo")
+        return 0
+    scene.history_index -= 1
+    _save_scene(scene, args.scene)
+    print(f"undone: history at {scene.history_index}")
+    return 0
+
+
+def cmd_redo(args) -> int:
+    scene = _load_scene(args.scene)
+    if scene.history_index >= len(scene.operations):
+        print("nothing to redo")
+        return 0
+    scene.history_index += 1
+    _save_scene(scene, args.scene)
+    print(f"redone: history at {scene.history_index}")
+    return 0
+
+
+def cmd_history(args) -> int:
+    scene = _load_scene(args.scene)
+    print(f"scene: {scene.name}  operations: {len(scene.operations)}  at: {scene.history_index}")
+    for i, op in enumerate(scene.operations):
+        mark = " <--" if i == scene.history_index - 1 else ""
+        if i < scene.history_index:
+            print(f"  [{i}] {op['op']}{mark}")
+        else:
+            print(f"  [{i}] (pending) {op['op']}{mark}")
+    return 0
+
+
+# -- check (validate) ------------------------------------------------------
+
+def cmd_check(args) -> int:
+    from .validate import validate_model
+
+    scene = _load_scene(args.scene)
+    model = _build_model(scene)
+    report = validate_model(model, strict=args.strict)
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        state = "OK" if report["ok"] else "FAIL"
+        print(f"{state}  {report['name']}  parts: {len(report['parts'])}")
+        for issue in report["issues"]:
+            where = f" [{issue['part']}]" if issue.get("part") else ""
+            print(f"{issue['level']}{where}: {issue['message']}")
+        if not report["issues"]:
+            print("issues: none")
+    return 0 if report["ok"] else 1
+
+
+# -- screenshot / views ----------------------------------------------------
+
+def cmd_screenshot(args) -> int:
+    from .render import parse_clip, parse_highlight, render_model
+
+    scene = _load_scene(args.scene)
+    model = _build_model(scene)
+    highlight = parse_highlight(model, _split_multi(args.highlight)) if args.highlight else None
+    clip = parse_clip(args.section) if args.section else None
+    path = render_model(
+        model,
+        args.output,
+        view=args.view or "iso",
+        elev=args.el,
+        azim=args.az,
+        only=_split_multi(args.only),
+        hide=_split_multi(args.hide),
+        highlight=highlight,
+        wireframe=args.wireframe,
+        clip=clip,
+        show_bbox=args.bbox,
+        focus=args.focus,
+        zoom=args.zoom,
+        distance=args.distance,
+        size=_parse_size(args.size),
+        tolerance=args.tolerance,
+        title=args.title,
+    )
+    print(f"screenshot: {path} ({path.stat().st_size} bytes, view={args.view or 'iso'})")
+    return 0
+
+
+def cmd_views(args) -> int:
+    from .render import contact_sheet, parse_highlight
+
+    scene = _load_scene(args.scene)
+    model = _build_model(scene)
+    highlight = parse_highlight(model, _split_multi(args.highlight)) if args.highlight else None
+    path = contact_sheet(
+        model,
+        args.output,
+        only=_split_multi(args.only),
+        hide=_split_multi(args.hide),
+        highlight=highlight,
+        size=_parse_size(args.size),
+        tolerance=args.tolerance,
+    )
+    print(f"views: {path} ({path.stat().st_size} bytes, 3x3 contact sheet)")
+    return 0
+
+
+# -- export ----------------------------------------------------------------
+
+def cmd_export(args) -> int:
+    from .export import export_model
+
+    scene = _load_scene(args.scene)
+    model = _build_model(scene)
+    paths = export_model(
+        model,
+        args.output,
+        args.format,
+        fused=args.fused,
+        per_part=args.per_part,
+        tolerance=args.tolerance,
+    )
+    for p in paths:
+        print(f"exported: {p} ({p.stat().st_size} bytes)")
+    return 0
+
+
+# -- batch -----------------------------------------------------------------
+
+def cmd_batch(args) -> int:
+    batch_path = Path(args.file)
+    if not batch_path.is_file():
+        raise DoichiError(f"batch file not found: {batch_path}")
+    # Read non-empty non-comment lines; each line is one doichi command.
+    import shlex
+
+    with batch_path.open(encoding="utf-8") as f:
+        lines = [ln.strip() for ln in f if ln.strip() and not ln.startswith("#")]
+    if not lines:
+        print("batch: no commands")
+        return 0
+    from .cli import build_parser
+    from .cli import main as cli_main
+
+    parser = build_parser()
+    for idx, line in enumerate(lines, start=1):
+        try:
+            tokens = shlex.split(line)
+        except ValueError:
+            print(f"batch line {idx}: invalid quoting: {line}", file=sys.stderr)
+            return 2
+        try:
+            parser.parse_args(tokens)
+        except SystemExit:
+            print(f"batch line {idx}: invalid command: {line}", file=sys.stderr)
+            return 2
+        rc = cli_main(tokens)
+        if rc != 0:
+            print(f"batch line {idx} failed (exit {rc}): {line}", file=sys.stderr)
+            return rc
+        print(f"  [{idx}] {line}")
+    print(f"batch complete: {len(lines)} commands")
+    return 0
+
+
+# -- helpers ---------------------------------------------------------------
+
+def _split_multi(values: list[str] | None) -> list[str] | None:
+    if not values:
+        return None
+    out: list[str] = []
+    for value in values:
+        out.extend(part.strip() for part in value.split(",") if part.strip())
+    return out or None
+
+
+def _parse_size(text: str) -> tuple[int, int]:
+    import re
+
+    match = re.fullmatch(r"\s*(\d+)\s*x\s*(\d+)\s*", text)
+    if not match:
+        raise DoichiError(f"cannot parse size {text!r}; use WIDTHxHEIGHT, e.g. 900x675")
+    width, height = int(match.group(1)), int(match.group(2))
+    if width < 50 or height < 50:
+        raise DoichiError("size is too small (minimum 50x50)")
+    return width, height
+
+
+def _unknown(scene: Scene, name: str) -> None:
+    raise DoichiError(
+        f"unknown part {name!r}; existing parts: {scene.part_names()}"
+    )
+
+
+def _build_all(scene: Scene) -> dict[str, Any]:
+
+    backend_name = requested_backend(scene.backend)
+    be = get_backend(backend_name)
+    shapes: dict[str, Any] = {}
+    for op in scene.operations[: scene.history_index]:
+        kind = op["op"]
+        if kind == "add":
+            params = op.get("params") or {}
+            shape = _make_primitive(be, op["primitive"], params)
+            shapes[op["name"]] = shape
+        elif kind in ("subtract", "union", "intersect"):
+            a, b = shapes[op["target"]], shapes[op["tool"]]
+            if kind == "subtract":
+                shapes[op["target"]] = a.cut(b)
+            elif kind == "union":
+                shapes[op["target"]] = a.union(b)
+            else:
+                shapes[op["target"]] = a.intersect(b)
+            shapes.pop(op["tool"], None)
+        elif kind == "move":
+            by = tuple(float(v) for v in op.get("by") or (0, 0, 0))
+            shapes[op["name"]] = shapes[op["name"]].translate(by)
+        elif kind == "rotate":
+            axis = op.get("axis", "Z")
+            deg = float(op.get("deg", 0))
+            pivot = op.get("pivot")
+            shape = shapes[op["name"]]
+            if pivot:
+                px, py, pz = (float(v) for v in pivot)
+                shape = shape.translate((-px, -py, -pz))
+                shape = shape.rotate(axis, deg)
+                shape = shape.translate((px, py, pz))
+            else:
+                lo, hi = shape.bbox
+                cx = (lo[0] + hi[0]) / 2.0
+                cy = (lo[1] + hi[1]) / 2.0
+                cz = (lo[2] + hi[2]) / 2.0
+                shape = shape.translate((-cx, -cy, -cz))
+                shape = shape.rotate(axis, deg)
+                shape = shape.translate((cx, cy, cz))
+            shapes[op["name"]] = shape
+        elif kind == "scale":
+            factor = float(op.get("factor", 1))
+            pivot = op.get("pivot")
+            shape = shapes[op["name"]]
+            if pivot:
+                px, py, pz = (float(v) for v in pivot)
+                shape = shape.translate((-px, -py, -pz))
+            shape = shape.scale(factor)
+            if pivot:
+                shape = shape.translate((px, py, pz))
+            shapes[op["name"]] = shape
+        elif kind == "rename":
+            old, new = op["old"], op["new"]
+            if old in shapes:
+                shapes[new] = shapes.pop(old)
+        elif kind == "duplicate":
+            old, new = op["old"], op["new"]
+            if old in shapes:
+                shapes[new] = shapes[old].copy()
+        elif kind == "delete":
+            shapes.pop(op["name"], None)
+    return shapes
+
+
+def _build_model(scene: Scene) -> Any:
+    return scene.build_model()
+
+
+def _build_shape(scene: Scene, name: str, be: Any) -> Any:
+    for op in scene.operations[: scene.history_index]:
+        if op["op"] == "add" and op["name"] == name:
+            return _make_primitive(be, op["primitive"], op.get("params") or {})
+    raise DoichiError(f"cannot build shape for part {name!r}")
+
+
+def _build_shape_from_op(scene: Scene, name: str, be: Any, shapes_cache: dict) -> Any:
+    if name in shapes_cache:
+        return shapes_cache[name]
+    # Rebuild by replaying from scratch (simple but correct for small scenes)
+    all_shapes = _build_all(scene)
+    if name not in all_shapes:
+        raise DoichiError(f"unknown part {name!r}")
+    shapes_cache[name] = all_shapes[name]
+    return all_shapes[name]

@@ -73,7 +73,7 @@ class MeshBackend:
     def sphere(self, radius: float) -> trimesh.Trimesh:
         # trimesh >= 5 renamed ico_sphere -> icosphere; support both.
         make = getattr(trimesh.creation, "icosphere", None) or \
-            getattr(trimesh.creation, "ico_sphere")
+            trimesh.creation.ico_sphere
         return make(subdivisions=3, radius=radius)
 
     def cone(self, r_bottom: float, r_top: float, height: float,
@@ -136,14 +136,19 @@ class MeshBackend:
     def intersect(self, a, b):
         return self._boolean("intersect", a, b)
 
-    def fillet(self, obj, radius):  # noqa: ARG002 - signature shared with CAD backend
+    def scale(self, obj: trimesh.Trimesh, factor: float) -> trimesh.Trimesh:
+        out = obj.copy()
+        out.apply_scale(factor)
+        return out
+
+    def fillet(self, obj, radius):
         raise DoichiError(
             "fillet is not available in the mesh backend. "
             "Install the CAD backend (pip install 'doichi3d[cad]') or set "
             "DOICHI3D_BACKEND=build123d."
         )
 
-    def chamfer(self, obj, length):  # noqa: ARG002
+    def chamfer(self, obj, length):
         raise DoichiError(
             "chamfer is not available in the mesh backend. "
             "Install the CAD backend (pip install 'doichi3d[cad]') or set "
@@ -151,7 +156,7 @@ class MeshBackend:
         )
 
     # -- queries ------------------------------------------------------------
-    def tessellate(self, obj, tolerance: float = 0.1):  # noqa: ARG002
+    def tessellate(self, obj, tolerance: float = 0.1):
         return np.asarray(obj.vertices, dtype=float), np.asarray(obj.faces)
 
     def volume(self, obj) -> float:

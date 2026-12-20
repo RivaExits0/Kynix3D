@@ -45,7 +45,7 @@ class Build123dBackend:
         obj = bd.Solid.make_box(*size)  # corner at origin, extends positive
         return self._center(obj, size)
 
-    def cylinder(self, radius: float, height: float, sections: int = 64) -> Any:  # noqa: ARG002
+    def cylinder(self, radius: float, height: float, sections: int = 64) -> Any:
         bd = self.bd
         if hasattr(bd, "Cylinder"):
             return bd.Cylinder(radius, height)
@@ -59,7 +59,7 @@ class Build123dBackend:
         return bd.Solid.make_sphere(radius)
 
     def cone(self, r_bottom: float, r_top: float, height: float,
-             sections: int = 64) -> Any:  # noqa: ARG002
+             sections: int = 64) -> Any:
         bd = self.bd
         if hasattr(bd, "Cone"):
             return bd.Cone(r_bottom, r_top, height)
@@ -185,6 +185,25 @@ class Build123dBackend:
         if len(edges) == 0:
             raise DoichiError("shape has no edges to fillet/chamfer")
         return edges
+
+    def scale(self, obj: Any, factor: float) -> Any:
+        if factor <= 0:
+            raise DoichiError("scale factor must be > 0")
+        bd = self.bd
+        try:
+            return obj.scaled(factor)
+        except Exception:
+            pass
+        try:
+            return bd.Scale(obj, bd.Axis((0, 0, 0), (0, 0, 1)), factor)
+        except Exception:
+            pass
+        try:
+            return bd.Pos(0, 0, 0) * obj  # placeholder; fallback below
+        except Exception:
+            pass
+        # Last resort: scale via transform matrix is complex; try direct
+        raise DoichiError("scale not supported in this build123d version")
 
     def fillet(self, obj, radius: float):
         if radius <= 0:

@@ -55,7 +55,7 @@ class Model:
         return get_backend().name
 
     # -- parts --------------------------------------------------------------
-    def add(self, name: str, shape: Shape, color: str | None = None) -> "Model":
+    def add(self, name: str, shape: Shape, color: str | None = None) -> Model:
         """Add a named part. Returns self so calls can be chained."""
         if not isinstance(shape, Shape):
             raise DoichiError(

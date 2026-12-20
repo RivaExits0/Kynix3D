@@ -77,6 +77,12 @@ class Shape:
         """Bevel all edges (build123d backend only, v0.1)."""
         return Shape(self.backend.chamfer(self._obj, float(length)), self.backend)
 
+    def scale(self, factor: float) -> "Shape":
+        """Uniform scale about the origin. Returns a new shape."""
+        if factor <= 0:
+            raise DoichiError(f"scale factor must be > 0, got {factor}")
+        return Shape(self.backend.scale(self._obj, float(factor)), self.backend)
+
     # -- booleans -----------------------------------------------------------
     def _check(self, other: "Shape") -> None:
         if not isinstance(other, Shape):
@@ -187,16 +193,18 @@ def _finish(shape: Shape, at: Vec3 | None, axis: str | Vec3 | None) -> Shape:
             elif vec == (0.0, 1.0, 0.0):
                 shape = shape.rotate("X", -90)
             else:
-                # angle between +Z and vec around axis = Z x vec
                 import numpy as np
-
                 z = np.array([0.0, 0.0, 1.0])
-                cross = np.cross(z, np.asarray(vec))
+                vv = np.asarray(vec, dtype=float)
+                cross = np.cross(z, vv)
                 sin = float(np.linalg.norm(cross))
-                if sin < 1e-9:  # vec is -Z
-                    shape = shape.rotate("X", 180)
+                cos = float(np.dot(z, vv))
+                if sin < 1e-9:
+                    if cos < 0:  # vec is -Z
+                        shape = shape.rotate("X", 180)
+                    # else vec is +Z: no rotation
                 else:
-                    angle = math.degrees(math.asin(max(-1.0, min(1.0, sin))))
+                    angle = math.degrees(math.acos(max(-1.0, min(1.0, cos))))
                     shape = shape.rotate(tuple(cross / sin), angle)
     if at is not None:
         shape = shape.translate(tuple(float(c) for c in at))

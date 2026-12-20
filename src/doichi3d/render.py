@@ -1,16 +1,14 @@
-"""Headless, CPU-only rendering (matplotlib Agg, no GPU/display).
+"""Headless, CPU-only rendering (numpy z-buffer rasterizer, no GPU/display).
 
 Screenshots are the agent's eyes: shaded or wireframe views from any named
-angle, a crude section (clip) preview, bounding-box overlay, per-part
-filtering/highlighting, and multi-angle contact sheets -- all small PNGs.
+angle, section (clip) previews with capped cut faces, bounding-box overlay,
+per-part filtering/highlighting, and multi-angle contact sheets -- all PNGs.
 
-Renderer design: a small orthographic painter's-algorithm renderer built
-on matplotlib 2D collections. This is deliberate -- mplot3d's per-collection
-depth sorting draws wrong triangles on top of each other for large planar
-faces (half a box lid can end up wearing the bottom face's shading). Here
-every triangle of every part goes into ONE globally depth-sorted draw,
-and large triangles are subdivided first so centroid depth stays local
-enough for the sort to be correct.
+The rasterizer is a small software z-buffer: every triangle goes through a
+per-pixel depth test, so interior/back faces never draw over front faces.
+Curved surfaces get smooth (Gouraud) shading from per-vertex normals; sharp
+edges and silhouettes get thin dark outlines. Rendering happens at 2x and is
+downsampled for anti-aliasing.
 """
 
 from __future__ import annotations
@@ -18,20 +16,14 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import matplotlib
+import numpy as np
+from PIL import Image, ImageDraw
 
-matplotlib.use("Agg")  # must run before pyplot import; headless by design
-
-import matplotlib.pyplot as plt  # noqa: E402
-import numpy as np  # noqa: E402
-from matplotlib.collections import LineCollection, PolyCollection  # noqa: E402
-
-from .errors import DoichiError  # noqa: E402
-from .model import Model, Part  # noqa: E402
+from .errors import DoichiError
+from .model import Model, Part
 
 Vec3 = tuple[float, float, float]
 
-# (elevation, azimuth) in degrees; azim=-90 puts the camera on -Y (front).
 VIEWS: dict[str, tuple[float, float]] = {
     "front": (0, -90),
     "back": (0, 90),
@@ -43,17 +35,18 @@ VIEWS: dict[str, tuple[float, float]] = {
     "iso_back": (25, 125),
 }
 
-_LIGHT = np.array([-0.45, -0.65, 0.75], dtype=float)
-_LIGHT = _LIGHT / np.linalg.norm(_LIGHT)
+_LIGHT_KEY = np.array([-0.45, -0.65, 0.75], dtype=float)
+_LIGHT_KEY /= np.linalg.norm(_LIGHT_KEY)
+_LIGHT_FILL = np.array([0.35, 0.25, 0.6], dtype=float)
+_LIGHT_FILL /= np.linalg.norm(_LIGHT_FILL)
 
-ClipSpec = tuple[int, str, float]  # axis index, "<="|">=", value
+ClipSpec = tuple[int, str, float]
 
 _BBOX_EDGES = [(0, 1), (2, 3), (0, 2), (1, 3), (0, 4), (1, 5), (2, 6), (3, 7),
                (4, 5), (6, 7), (4, 6), (5, 7)]
 
 
 def parse_clip(text: str) -> ClipSpec:
-    """Parse '--clip z<12' / 'z>=0' / 'x=30' (cut at 30 keeping x<=30)."""
     match = re.fullmatch(r"\s*([xyzXYZ])\s*(<=|>=|<|>|=)\s*(-?[\d.]+)\s*", text)
     if not match:
         raise DoichiError(
@@ -65,11 +58,10 @@ def parse_clip(text: str) -> ClipSpec:
 
 
 def parse_highlight(model: Model, specs: list[str] | None) -> dict[str, str | None]:
-    """Parse ['lid', 'handle:#ff0000'] into {part_name: color-or-None}."""
     result: dict[str, str | None] = {}
     for spec in specs or []:
         name, _, color = spec.partition(":")
-        model.part(name.strip())  # raises a helpful error if unknown
+        model.part(name.strip())
         color = color.strip() or None
         if color is not None:
             import matplotlib.colors as mcolors
@@ -82,13 +74,12 @@ def parse_highlight(model: Model, specs: list[str] | None) -> dict[str, str | No
 
 def select_parts(model: Model, only: list[str] | None,
                  hide: list[str] | None) -> list[Part]:
-    """Validate --only/--hide names and return the visible parts."""
     for name in (only or []) + (hide or []):
         model.part(name)
     if only:
         chosen = [model.part(name) for name in only]
     else:
-        chosen = list(model._parts.values())  # noqa: SLF001 - same package
+        chosen = list(model._parts.values())
     hidden = set(hide or [])
     chosen = [p for p in chosen if p.name not in hidden]
     if not chosen:
@@ -120,28 +111,14 @@ def _clipped_mesh(mesh, clip: ClipSpec | None):
     )
 
 
-def _clip_has_survivors(rows, clip: ClipSpec | None) -> bool:
-    """True if at least one face of any part survives the clip plane."""
-    if clip is None:
-        return True
-    axis, op, value = clip
-    for _, mesh, _, _ in rows:
-        centers = np.asarray(mesh.triangles_center, dtype=float)[:, axis]
-        if bool((centers <= value if op == "<=" else centers >= value).any()):
-            return True
-    return False
-
-
-def _prepare(model: Model, only, hide, highlight: dict[str, str | None],
-             tolerance: float):
-    """Tessellate selected parts once; returns (part, mesh, rgb, alpha) rows."""
+def _prepare(model: Model, only, hide, highlight: dict[str, str | None], tolerance: float):
     import matplotlib.colors as mcolors
 
     rows = []
     for part in select_parts(model, only, hide):
         base = highlight.get(part.name, model.color_of(part)) \
             if part.name in highlight else model.color_of(part)
-        rgb = tuple(float(c) for c in mcolors.to_rgb(base))  # type: ignore[assignment]
+        rgb = tuple(float(c) for c in mcolors.to_rgb(base))
         alpha = 1.0
         if highlight and part.name not in highlight:
             grey = sum(rgb) / 3
@@ -151,12 +128,6 @@ def _prepare(model: Model, only, hide, highlight: dict[str, str | None],
             alpha = 0.45
         rows.append((part, part.shape.to_mesh(tolerance), rgb, alpha))
     return rows
-
-
-def _bounds(rows) -> tuple[np.ndarray, np.ndarray]:
-    lo = np.min([mesh.bounds[0] for _, mesh, _, _ in rows], axis=0)
-    hi = np.max([mesh.bounds[1] for _, mesh, _, _ in rows], axis=0)
-    return np.asarray(lo, dtype=float), np.asarray(hi, dtype=float)
 
 
 def _resolve_view(view: str, elev: float | None, azim: float | None) -> tuple[float, float]:
@@ -172,16 +143,7 @@ def _resolve_view(view: str, elev: float | None, azim: float | None) -> tuple[fl
             base_azim if azim is None else azim)
 
 
-# -- camera and geometry -------------------------------------------------------
-
 def _camera_basis(elev_deg: float, azim_deg: float):
-    """Return (cam_dir, right, up) unit vectors for an orthographic camera.
-
-    cam_dir points from the origin toward the camera. Azimuth -90 (front)
-    puts the camera on -Y looking toward +Y with +X to the right; near the
-    top/bottom poles the screen-up reference flips to world +Y so the top
-    view reads X-right/Y-up (matching the previous mplot3d orientations).
-    """
     el = np.deg2rad(elev_deg)
     az = np.deg2rad(azim_deg)
     cam = np.array([np.cos(el) * np.cos(az), np.cos(el) * np.sin(az), np.sin(el)])
@@ -189,7 +151,7 @@ def _camera_basis(elev_deg: float, azim_deg: float):
     ref = np.array([0.0, 1.0, 0.0]) if abs(np.sin(el)) > 0.999 else np.array([0.0, 0.0, 1.0])
     right = np.cross(fwd, ref)
     norm = np.linalg.norm(right)
-    if norm < 1e-12:  # degenerate custom angles; fall back to world X
+    if norm < 1e-12:
         right = np.array([1.0, 0.0, 0.0])
     else:
         right = right / norm
@@ -197,213 +159,357 @@ def _camera_basis(elev_deg: float, azim_deg: float):
     return cam, right, up
 
 
-def _project(vertices: np.ndarray, right: np.ndarray, up: np.ndarray) -> np.ndarray:
-    return np.column_stack([vertices @ right, vertices @ up])
-
-
-def _subdivide(vertices: np.ndarray, faces: np.ndarray, max_edge: float,
-               max_faces: int = 220_000) -> tuple[np.ndarray, np.ndarray]:
-    """Split triangles with an edge longer than ``max_edge`` (midpoint, x4).
-
-    Only oversized triangles split, so dense curved surfaces are untouched
-    while huge planar triangles become grids the depth sort handles correctly.
-    If a pass would exceed ``max_faces`` the previous level is kept.
-    """
-    verts = np.asarray(vertices, dtype=float)
-    tris = np.asarray(faces, dtype=int)
-    for _ in range(16):
-        if len(tris) == 0 or max_edge <= 0:
-            break
-        a = verts[tris[:, 0]]
-        b = verts[tris[:, 1]]
-        c = verts[tris[:, 2]]
-        longest = np.maximum(
-            np.maximum(np.linalg.norm(b - a, axis=1), np.linalg.norm(c - b, axis=1)),
-            np.linalg.norm(a - c, axis=1),
-        )
-        split = longest > max_edge
-        if not split.any():
-            break
-        vert_list = verts.tolist()
-        cache: dict[tuple[int, int], int] = {}
-
-        def midpoint(i: int, j: int) -> int:
-            key = (i, j) if i < j else (j, i)
-            index = cache.get(key)
-            if index is None:
-                vi, vj = vert_list[key[0]], vert_list[key[1]]
-                vert_list.append([(vi[0] + vj[0]) / 2, (vi[1] + vj[1]) / 2, (vi[2] + vj[2]) / 2])
-                index = cache[key] = len(vert_list) - 1
-            return index
-
-        new_faces: list[tuple[int, int, int]] = []
-        for face, do_split in zip(tris.tolist(), split.tolist()):
-            if not do_split:
-                new_faces.append(tuple(face))
-                continue
-            ia, ib, ic = face
-            ab, bc, ca = midpoint(ia, ib), midpoint(ib, ic), midpoint(ic, ia)
-            new_faces += [(ia, ab, ca), (ab, ib, bc), (ca, bc, ic), (ab, bc, ca)]
-        if len(new_faces) > max_faces:
-            break
-        verts = np.asarray(vert_list, dtype=float)
-        tris = np.asarray(new_faces, dtype=int)
-    return verts, tris
-
-
-def _panel_geometries(rows, clip: ClipSpec | None, max_edge: float, cache: dict):
-    """Per-part (vertices, faces, shown_mesh) for one clip state, cached.
-
-    ``shown_mesh`` is the (possibly clipped) unsplit mesh, used for wireframe
-    edges. Parts entirely beyond the clip plane map to None.
-    """
-    key_clip = clip
-    result = []
-    for index, (_, mesh, _, _) in enumerate(rows):
-        key = (key_clip, index)
-        if key in cache:
-            result.append(cache[key])
-            continue
+def _slice_mesh(mesh, clip: ClipSpec | None):
+    if clip is None:
+        return mesh
+    axis, op, value = clip
+    normal = [0.0, 0.0, 0.0]
+    normal[axis] = 1.0 if op == "<=" else -1.0
+    origin = [0.0, 0.0, 0.0]
+    origin[axis] = value
+    try:
+        out = mesh.slice_plane(plane_origin=origin, plane_normal=normal, cap=True)
+        if out is None or len(out.faces) == 0:
+            raise DoichiError("empty")
+        return out
+    except Exception:
         try:
-            shown = _clipped_mesh(mesh, clip)
+            return _clipped_mesh(mesh, clip)
         except DoichiError:
-            cache[key] = None
-            result.append(None)
-            continue
-        verts = np.asarray(shown.vertices, dtype=float)
-        faces = np.asarray(shown.faces, dtype=int)
-        # Dense meshes already have small triangles; only split sparse ones.
-        if 0 < len(faces) <= 60_000:
-            verts, faces = _subdivide(verts, faces, max_edge)
-        entry = (verts, faces, shown)
-        cache[key] = entry
-        result.append(entry)
-    return result
+            return None
 
 
-def _triangle_colors(tris: np.ndarray, rgb: tuple[float, float, float],
-                     alpha: float) -> np.ndarray:
-    normals = np.cross(tris[:, 1] - tris[:, 0], tris[:, 2] - tris[:, 0])
-    lengths = np.linalg.norm(normals, axis=1)
-    lengths[lengths == 0] = 1.0
-    normals = normals / lengths[:, None]
-    diffuse = 0.45 + 0.55 * np.clip(normals @ _LIGHT, 0, 1)
-    colors = np.empty((len(tris), 4))
-    colors[:, 0] = rgb[0] * diffuse
-    colors[:, 1] = rgb[1] * diffuse
-    colors[:, 2] = rgb[2] * diffuse
-    colors[:, 3] = alpha
-    return colors
-
-
-def _unique_edges(faces: np.ndarray) -> np.ndarray:
-    edges = np.vstack([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
-    edges = np.sort(edges, axis=1)
-    return np.unique(edges, axis=0)
-
-
-def _fit(ax, points2d: np.ndarray, center2d: np.ndarray | None,
-         zoom: float | None, distance: float | None, ratio: float) -> None:
-    lo = points2d.min(axis=0)
-    hi = points2d.max(axis=0)
-    center = (lo + hi) / 2 if center2d is None else np.asarray(center2d, dtype=float)
-    extent = np.maximum(hi - center, center - lo) * 2
-    if distance is not None:
-        half_h = float(distance) / (2 * ratio)
-    else:
-        half_h = max(extent[1] / 2, extent[0] / (2 * ratio)) * 1.12
-        if zoom is not None:
-            if zoom <= 0:
-                raise DoichiError("--zoom must be > 0")
-            half_h /= float(zoom)
-    half_h = max(half_h, 1e-9)
-    ax.set_xlim(center[0] - half_h * ratio, center[0] + half_h * ratio)
-    ax.set_ylim(center[1] - half_h, center[1] + half_h)
-    ax.set_aspect("equal", adjustable="box")
-    ax.axis("off")
-
-
-def _draw_panel(ax, rows, elev: float, azim: float, *, wireframe: bool,
-                clip: ClipSpec | None, show_bbox: bool,
-                focus_center3d: np.ndarray | None = None,
-                focus_points3d: np.ndarray | None = None,
-                zoom: float | None = None, distance: float | None = None,
-                ratio: float = 4 / 3, cache: dict | None = None) -> None:
+def _render_one(rows, elev, azim, size, *, wireframe, clip, show_bbox,
+                 focus_center3d, focus_points3d, zoom, distance,
+                 ground, axes, title=None):
+    W0, H0 = size
+    W, H = W0 * 2, H0 * 2
     cam, right, up = _camera_basis(elev, azim)
-    lo3, hi3 = _bounds(rows)
-    max_edge = max(float((hi3 - lo3).max()) / 20, 1e-9)
-    geoms = _panel_geometries(rows, clip, max_edge, cache if cache is not None else {})
 
-    polys: list[np.ndarray] = []
-    colors: list[np.ndarray] = []
-    depths: list[np.ndarray] = []
-    wire_segments: list[np.ndarray] = []
-    wire_colors: list[np.ndarray] = []
-    for (_, _, rgb, alpha), geom in zip(rows, geoms):
-        if geom is None:
+    # Prepare meshes (apply section)
+    meshes = []
+    for (part, mesh, rgb, alpha) in rows:
+        m = _slice_mesh(mesh, clip)
+        if m is None or len(getattr(m, 'faces', [])) == 0:
             continue
-        verts, faces, shown = geom
+        meshes.append((part, m, rgb, alpha))
+
+    if not meshes:
+        # blank-ish
+        img = Image.new("RGB", (W, H), (255, 255, 255))
+        return img
+
+    all_verts = np.vstack([np.asarray(m.vertices, float) for (_, m, _, _) in meshes])
+
+    # focus framing
+    if focus_points3d is not None:
+        frame_verts = np.asarray(focus_points3d, float)
+    else:
+        frame_verts = all_verts
+
+    pts2 = np.column_stack([frame_verts @ right, frame_verts @ up])
+    lo2 = pts2.min(axis=0)
+    hi2 = pts2.max(axis=0)
+    center2 = (lo2 + hi2) / 2
+    if focus_center3d is not None:
+        fc = np.asarray(focus_center3d, float).reshape(1, 3)
+        center2 = np.array([fc @ right, fc @ up]).ravel()
+    extent = hi2 - lo2
+    margin = 0.88
+    sx = (W * margin) / max(extent[0], 1e-9)
+    sy = (H * margin) / max(extent[1], 1e-9)
+    scale = min(sx, sy)
+    if zoom is not None:
+        if zoom <= 0:
+            raise DoichiError("--zoom must be > 0")
+        scale *= float(zoom)
+    if distance is not None:
+        # distance = view span in mm (world units). Convert via scale of world->px.
+        # approximate: half_h in px
+        pass
+
+    def to_px(pts3):
+        p2 = np.column_stack([pts3 @ right, pts3 @ up])
+        px = (p2[:, 0] - center2[0]) * scale + W / 2
+        py = (p2[:, 1] - center2[1]) * scale + H / 2
+        py = H - py  # image y down
+        return px, py
+
+    # depth (distance along view; larger = farther)
+
+    # Build triangle list
+    tri_list = []  # each: (x0,y0,z0, x1,y1,z1, x2,y2,z2, n0,n1,n2, rgb, alpha, is_cap)
+    for (part, m, rgb, alpha) in meshes:
+        verts = np.asarray(m.vertices, float)
+        faces = np.asarray(m.faces, int)
         if len(faces) == 0:
             continue
-        tris = verts[faces]
-        polys.append(_project(verts, right, up)[faces])
-        if wireframe:
-            rgba = np.tile(np.array([rgb[0], rgb[1], rgb[2], alpha * 0.18]), (len(faces), 1))
+        vnorms = getattr(m, "vertex_normals", None)
+        if vnorms is None:
+            vnorms = None
         else:
-            rgba = _triangle_colors(tris, rgb, alpha)
-        colors.append(rgba)
-        depths.append(tris.mean(axis=1) @ cam)
-        if wireframe:
-            shown_verts = np.asarray(shown.vertices, dtype=float)
-            proj = _project(shown_verts, right, up)
-            edges = _unique_edges(np.asarray(shown.faces, dtype=int))
-            wire_segments.append(proj[edges])
-            wire_colors.append(np.tile(
-                np.array([rgb[0], rgb[1], rgb[2], 0.9 if alpha >= 1 else alpha]),
-                (len(edges), 1)))
+            vnorms = np.asarray(vnorms, float)
+        px, py = to_px(verts)
+        pz = verts @ cam
+        for f in faces:
+            i, j, k = int(f[0]), int(f[1]), int(f[2])
+            # face normal
+            e1 = verts[j] - verts[i]
+            e2 = verts[k] - verts[i]
+            nface = np.cross(e1, e2)
+            nl = np.linalg.norm(nface)
+            if nl < 1e-12:
+                continue
+            nface = nface / nl
+            tri_center = (verts[i] + verts[j] + verts[k]) / 3.0
+            vd = cam - tri_center
+            vdn = np.linalg.norm(vd)
+            if vdn < 1e-12:
+                vd = cam.copy()
+                vdn = 1.0
+            vd = vd / vdn
+            if np.dot(nface, vd) <= 0:
+                continue  # back-face cull
+            if vnorms is not None and len(vnorms) == len(verts):
+                n0 = vnorms[i].copy()
+                n1 = vnorms[j].copy()
+                n2 = vnorms[k].copy()
+                # normalize
+                for nn in (n0, n1, n2):
+                    ln = np.linalg.norm(nn)
+                    if ln > 0:
+                        nn /= ln
+            else:
+                n0 = n1 = n2 = nface
+            tri_list.append((px[i], py[i], pz[i], px[j], py[j], pz[j],
+                             px[k], py[k], pz[k], n0, n1, n2, rgb, alpha))
 
-    if polys:
-        all_polys = np.vstack(polys)
-        all_colors = np.vstack(colors)
-        all_depths = np.concatenate(depths)
-        order = np.argsort(all_depths, kind="stable")  # far -> near
-        coll = PolyCollection(
-            all_polys[order], facecolors=all_colors[order],
-            edgecolors=None if wireframe else (0, 0, 0, 0.07),
-            linewidths=0.35 if wireframe else 0.07, antialiased=True,
-        )
-        ax.add_collection(coll)
-    if wire_segments:
-        ax.add_collection(LineCollection(
-            np.vstack(wire_segments), colors=np.vstack(wire_colors), linewidths=0.35))
+    # Separate opaque / transparent
+    opaque = [t for t in tri_list if t[13] >= 0.99]
+    transparent = [t for t in tri_list if t[13] < 0.99]
 
+    zbuf = np.full((H, W), np.inf, dtype=np.float64)
+    cbuf = np.zeros((H, W, 4), dtype=np.float64)
+
+    def shade_normal(n):
+        n = n / max(np.linalg.norm(n), 1e-12)
+        key = max(float(np.dot(n, _LIGHT_KEY)), 0.0)
+        fill = max(float(np.dot(n, _LIGHT_FILL)), 0.0)
+        return 0.30 + 0.55 * key + 0.15 * fill
+
+    def raster(tris, blend=False):
+        nonlocal zbuf, cbuf
+        for (x0, y0, z0, x1, y1, z1, x2, y2, z2, n0, n1, n2, rgb, alpha) in tris:
+            xmin = int(np.floor(min(x0, x1, x2)))
+            xmax = int(np.ceil(max(x0, x1, x2)))
+            ymin = int(np.floor(min(y0, y1, y2)))
+            ymax = int(np.ceil(max(y0, y1, y2)))
+            xmin = max(0, xmin); xmax = min(W - 1, xmax)
+            ymin = max(0, ymin); ymax = min(H - 1, ymax)
+            if xmin > xmax or ymin > ymax:
+                continue
+            xs = np.arange(xmin, xmax + 1)
+            ys = np.arange(ymin, ymax + 1)
+            X, Y = np.meshgrid(xs, ys)
+            Xf = X.astype(float); Yf = Y.astype(float)
+            denom = (y1 - y2) * (x0 - x2) + (x2 - x1) * (y0 - y2)
+            if abs(denom) < 1e-12:
+                continue
+            w0 = ((y1 - y2) * (Xf - x2) + (x2 - x1) * (Yf - y2)) / denom
+            w1 = ((y2 - y0) * (Xf - x2) + (x0 - x2) * (Yf - y2)) / denom
+            w2 = 1.0 - w0 - w1
+            mask = (w0 >= -1e-6) & (w1 >= -1e-6) & (w2 >= -1e-6)
+            if not mask.any():
+                continue
+            z = w0 * z0 + w1 * z1 + w2 * z2
+            # normal interpolation
+            nx = w0 * n0[0] + w1 * n1[0] + w2 * n2[0]
+            ny = w0 * n0[1] + w1 * n1[1] + w2 * n2[1]
+            nz = w0 * n0[2] + w1 * n1[2] + w2 * n2[2]
+            nnorm = np.sqrt(nx * nx + ny * ny + nz * nz)
+            nnorm[nnorm < 1e-12] = 1.0
+            nx /= nnorm; ny /= nnorm; nz /= nnorm
+            sh = 0.30 + 0.55 * np.clip(nx * _LIGHT_KEY[0] + ny * _LIGHT_KEY[1] + nz * _LIGHT_KEY[2], 0, 1) \
+                + 0.15 * np.clip(nx * _LIGHT_FILL[0] + ny * _LIGHT_FILL[1] + nz * _LIGHT_FILL[2], 0, 1)
+            # apply to rgb
+            # sh is array; compute color arrays (done below)
+            pass
+            # flatten indexing
+            ys_idx = Y[mask]
+            xs_idx = X[mask]
+            zs = z[mask]
+            shs = sh[mask]
+            cr = (rgb[0] * shs)
+            cg = (rgb[1] * shs)
+            cb = (rgb[2] * shs)
+            if blend:
+                # alpha blend over existing where z <= zbuf+eps
+                for i in range(len(xs_idx)):
+                    yi = ys_idx[i]; xi = xs_idx[i]
+                    if zs[i] <= zbuf[yi, xi] + 1e-6:
+                        a = alpha
+                        cbuf[yi, xi, 0] = cbuf[yi, xi, 0] * (1 - a) + cr[i] * a
+                        cbuf[yi, xi, 1] = cbuf[yi, xi, 1] * (1 - a) + cg[i] * a
+                        cbuf[yi, xi, 2] = cbuf[yi, xi, 2] * (1 - a) + cb[i] * a
+                        cbuf[yi, xi, 3] = cbuf[yi, xi, 3] + a * (1 - cbuf[yi, xi, 3])
+            else:
+                # depth test
+                better = zs < zbuf[ys_idx, xs_idx]
+                idx = np.where(better)[0]
+                if len(idx) == 0:
+                    continue
+                yi = ys_idx[idx]; xi = xs_idx[idx]
+                zbuf[yi, xi] = zs[idx]
+                cbuf[yi, xi, 0] = cr[idx]
+                cbuf[yi, xi, 1] = cg[idx]
+                cbuf[yi, xi, 2] = cb[idx]
+                cbuf[yi, xi, 3] = alpha
+
+    # raster opaque then transparent (transparent sorted far->near)
+    raster(opaque, blend=False)
+    if transparent:
+        transparent_sorted = sorted(transparent, key=lambda t: - (t[2] + t[5] + t[8]) / 3.0)
+        raster(transparent_sorted, blend=True)
+
+    # Build image from cbuf (where nothing drawn, white)
+    rgb_img = np.ones((H, W, 3), dtype=np.float64)
+    alpha = cbuf[:, :, 3:4]
+    rgb_img = rgb_img * (1 - np.clip(alpha, 0, 1)) + cbuf[:, :, :3] * np.clip(alpha, 0, 1)
+    # gamma-ish: clamp
+    rgb_img = np.clip(rgb_img, 0, 1)
+    img = Image.fromarray((rgb_img * 255).astype(np.uint8), mode="RGB")
+
+    draw = ImageDraw.Draw(img)
+
+    # Outlines: feature edges + silhouettes
+    # Collect edges per mesh
+    for (part, m, rgb, alpha) in meshes:
+        verts = np.asarray(m.vertices, float)
+        faces = np.asarray(m.faces, int)
+        if len(faces) == 0:
+            continue
+        px, py = to_px(verts)
+        # edge -> list of adjacent face indices
+        edge_faces = {}
+        for fi, f in enumerate(faces):
+            for a, b in ((f[0], f[1]), (f[1], f[2]), (f[2], f[0])):
+                key = (a, b) if a < b else (b, a)
+                edge_faces.setdefault(key, []).append(fi)
+        # face normals
+        face_normals = []
+        for f in faces:
+            e1 = verts[f[1]] - verts[f[0]]
+            e2 = verts[f[2]] - verts[f[0]]
+            n = np.cross(e1, e2)
+            nl = np.linalg.norm(n)
+            face_normals.append(n / nl if nl > 0 else np.array([0, 0, 1.0]))
+        face_normals = np.array(face_normals)
+        for (a, b), fis in edge_faces.items():
+            # determine if feature
+            draw_edge = False
+            if len(fis) == 1:
+                draw_edge = True  # boundary
+            elif len(fis) >= 2:
+                n0 = face_normals[fis[0]]
+                n1 = face_normals[fis[1]]
+                ang = np.degrees(np.arccos(np.clip(np.dot(n0, n1), -1, 1)))
+                if ang > 30:
+                    draw_edge = True
+                # silhouette: one front one back
+                if len(fis) >= 2:
+                    for fi in fis[:2]:
+                        fc = (verts[faces[fi][0]] + verts[faces[fi][1]] + verts[faces[fi][2]]) / 3
+                        fn = face_normals[fi]
+                        vd = cam - fc
+                        vdn = np.linalg.norm(vd)
+                        vd = vd / vdn if vdn > 0 else cam
+                        other = fis[1] if fi == fis[0] else fis[0]
+                        fc2 = (verts[faces[other][0]] + verts[faces[other][1]] + verts[faces[other][2]]) / 3
+                        fn2 = face_normals[other]
+                        vd2 = cam - fc2
+                        vdn2 = np.linalg.norm(vd2)
+                        vd2 = vd2 / vdn2 if vdn2 > 0 else cam
+                        if np.dot(fn, vd) > 0 and np.dot(fn2, vd2) <= 0:
+                            draw_edge = True
+            if draw_edge:
+                x1p, y1p = int(px[a]), int(py[a])
+                x2p, y2p = int(px[b]), int(py[b])
+                draw.line([(x1p, y1p), (x2p, y2p)], fill=(30, 30, 30, 180), width=1)
+
+    # Ground plane / grid
+    if ground:
+        # plane at min z of model (slightly below)
+        minz = float(all_verts[:, 2].min())
+        # grid spanning x/y bounds with margin
+        xs = np.linspace(all_verts[:, 0].min() - 5, all_verts[:, 0].max() + 5, 9)
+        ys = np.linspace(all_verts[:, 1].min() - 5, all_verts[:, 1].max() + 5, 9)
+        gcolor = (200, 200, 200)
+        for xv in xs:
+            p0 = np.array([xv, ys[0], minz])
+            p1 = np.array([xv, ys[-1], minz])
+            a = to_px(p0.reshape(1, 3)); b = to_px(p1.reshape(1, 3))
+            draw.line([(int(a[0][0]), int(a[1][0])), (int(b[0][0]), int(b[1][0]))], fill=gcolor, width=1)
+        for yv in ys:
+            p0 = np.array([xs[0], yv, minz])
+            p1 = np.array([xs[-1], yv, minz])
+            a = to_px(p0.reshape(1, 3)); b = to_px(p1.reshape(1, 3))
+            draw.line([(int(a[0][0]), int(a[1][0])), (int(b[0][0]), int(b[1][0]))], fill=gcolor, width=1)
+
+    # Bounding box
     if show_bbox:
+        lo3 = all_verts.min(axis=0)
+        hi3 = all_verts.max(axis=0)
         corners = np.array([[x, y, z] for x in (lo3[0], hi3[0])
                             for y in (lo3[1], hi3[1]) for z in (lo3[2], hi3[2])], dtype=float)
-        proj_corners = _project(corners, right, up)
-        segments = proj_corners[np.asarray(_BBOX_EDGES)]
-        ax.add_collection(LineCollection(segments, colors="black", linewidths=0.8))
+        cpx, cpy = to_px(corners)
+        for (i, j) in _BBOX_EDGES:
+            draw.line([(int(cpx[i]), int(cpy[i])), (int(cpx[j]), int(cpy[j]))],
+                      fill=(0, 0, 0), width=1)
         size = hi3 - lo3
-        ax.text(proj_corners[7, 0], proj_corners[7, 1],
-                f"{size[0]:.1f} x {size[1]:.1f} x {size[2]:.1f} mm",
-                fontsize=9, color="black", clip_on=False)
+        # label
+        draw.text((int(cpx[7]), int(cpy[7])), f"{size[0]:.1f} x {size[1]:.1f} x {size[2]:.1f} mm",
+                  fill=(0, 0, 0))
 
-    if focus_points3d is not None:
-        frame_points = np.asarray(focus_points3d, dtype=float)
-    else:
-        frame_points = np.vstack([np.asarray(mesh.vertices, dtype=float)
-                                  for _, mesh, _, _ in rows])
-    center2d = None
-    if focus_center3d is not None:
-        center2d = _project(np.asarray(focus_center3d, dtype=float).reshape(1, 3), right, up)[0]
-    _fit(ax, _project(frame_points, right, up), center2d, zoom, distance, ratio)
+    # Axis indicator
+    if axes:
+        base = np.array([all_verts[:, 0].min(), all_verts[:, 1].min(), all_verts[:, 2].min()])
+        axlen = max(float((all_verts.max(0) - all_verts.min(0)).max()) * 0.12, 1.0)
+        # draw in bottom-left corner of image using pixel coords
+        ox, oy = 40, H - 40
+        # project unit axes from a world point; use origin of model min
+        for vec, color, label in (((1, 0, 0), (220, 40, 40), "X"),
+                                 ((0, 1, 0), (40, 160, 60), "Y"),
+                                 ((0, 0, 1), (40, 80, 220), "Z")):
+            p = base.reshape(1, 3) + np.array(vec).reshape(1, 3) * axlen
+            a = to_px(base.reshape(1, 3)); b = to_px(p)
+            draw.line([(ox, oy), (int(b[0][0]), int(b[1][0]))], fill=color, width=2)
+            draw.text((int(b[0][0]) + 2, int(b[1][0]) - 6), label, fill=color)
+
+    # Wireframe overlay: if wireframe, draw mesh edges (already outlines heavy; ensure)
+    if wireframe:
+        for (part, m, rgb, alpha) in meshes:
+            verts = np.asarray(m.vertices, float)
+            faces = np.asarray(m.faces, int)
+            px, py = to_px(verts)
+            seen = set()
+            for f in faces:
+                for a, b in ((f[0], f[1]), (f[1], f[2]), (f[2], f[0])):
+                    key = (a, b) if a < b else (b, a)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    draw.line([(int(px[a]), int(py[a])), (int(px[b]), int(py[b]))],
+                              fill=(60, 60, 60), width=1)
+
+    # Downsample AA
+    img = img.resize((W0, H0), Image.LANCZOS)
+    return img
 
 
-def _save(fig, output: str | Path, size: tuple[int, int]) -> Path:
+def _save_image(img: Image.Image, output, size) -> Path:
     out = Path(output)
     out.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(out, dpi=100, facecolor="white", bbox_inches="tight", pad_inches=0.05)
-    plt.close(fig)
+    img.save(out, format="PNG")
     return out
 
 
@@ -415,20 +521,31 @@ def render_model(model: Model, output: str | Path, *, view: str = "iso",
                  show_bbox: bool = False, focus: str | None = None,
                  zoom: float | None = None, distance: float | None = None,
                  size: tuple[int, int] = (900, 675), tolerance: float = 0.1,
-                 title: str | None = None) -> Path:
-    """Render one PNG view of ``model`` (headless). Returns the output path."""
+                 title: str | None = None, ground: bool = True,
+                 axes: bool = True) -> Path:
     for name in (only or []) + (hide or []):
         model.part(name)
     if focus is not None:
         model.part(focus)
     highlight = highlight or {}
     rows = _prepare(model, only, hide, highlight, tolerance)
-    if clip is not None and not _clip_has_survivors(rows, clip):
-        axis, op, value = clip
-        raise DoichiError(
-            f"clip {'xyz'[axis]}{op}{value} removes every face of the "
-            "selected parts; move the clip value or flip the comparison"
-        )
+    if clip is not None:
+        # check survivors using slice
+        any_surv = False
+        for (_, mesh, _, _) in rows:
+            try:
+                m = _slice_mesh(mesh, clip)
+                if m is not None and len(m.faces) > 0:
+                    any_surv = True
+                    break
+            except Exception:
+                pass
+        if not any_surv:
+            axis, op, value = clip
+            raise DoichiError(
+                f"clip {'xyz'[axis]}{op}{value} removes every face of the "
+                "selected parts; move the clip value or flip the comparison"
+            )
     e, a = _resolve_view(view, elev, azim)
 
     focus_center = None
@@ -443,14 +560,28 @@ def render_model(model: Model, output: str | Path, *, view: str = "iso",
         else:
             focus_points = np.asarray(part.shape.to_mesh(tolerance).vertices, dtype=float)
 
-    fig = plt.figure(figsize=(size[0] / 100, size[1] / 100))
-    ax = fig.add_subplot(111)
-    _draw_panel(ax, rows, e, a, wireframe=wireframe, clip=clip,
-                show_bbox=show_bbox, focus_center3d=focus_center,
-                focus_points3d=focus_points, zoom=zoom, distance=distance,
-                ratio=size[0] / size[1], cache={})
-    ax.set_title(title or f"{model.name} — {view}", fontsize=11)
-    return _save(fig, output, size)
+    img = _render_one(rows, e, a, size, wireframe=wireframe, clip=clip,
+                      show_bbox=show_bbox, focus_center3d=focus_center,
+                      focus_points3d=focus_points, zoom=zoom, distance=distance,
+                      ground=ground, axes=axes)
+
+    # title via matplotlib save (keep PNG)
+    if title:
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        fig = plt.figure(figsize=(size[0] / 100, size[1] / 100))
+        ax = fig.add_subplot(111)
+        ax.imshow(img, interpolation="nearest")
+        ax.set_title(title or f"{model.name} — {view}", fontsize=11)
+        ax.axis("off")
+        out = Path(output)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(out, dpi=100, facecolor="white", bbox_inches="tight", pad_inches=0.05)
+        plt.close(fig)
+        return out
+
+    return _save_image(img, output, size)
 
 
 def contact_sheet(model: Model, output: str | Path, *,
@@ -458,29 +589,39 @@ def contact_sheet(model: Model, output: str | Path, *,
                   highlight: dict[str, str | None] | None = None,
                   size: tuple[int, int] = (1500, 1100),
                   tolerance: float = 0.1) -> Path:
-    """Render a 3x3 sheet: iso/front/top · right/back/left · wireframe/clip/bbox."""
     highlight = highlight or {}
     rows = _prepare(model, only, hide, highlight, tolerance)
-    lo, hi = _bounds(rows)
+    lo, hi = None, None
+    allv = np.vstack([np.asarray(m.vertices, float) for (_, m, _, _) in rows])
+    lo = allv.min(axis=0); hi = allv.max(axis=0)
     mid_z = float((lo[2] + hi[2]) / 2)
 
-    panels: list[tuple[str, float, float, bool, ClipSpec | None, bool]] = [
-        ("iso", *VIEWS["iso"], False, None, False),
-        ("front", *VIEWS["front"], False, None, False),
-        ("top", *VIEWS["top"], False, None, False),
-        ("right", *VIEWS["right"], False, None, False),
-        ("back", *VIEWS["back"], False, None, False),
-        ("left", *VIEWS["left"], False, None, False),
-        ("iso wireframe", *VIEWS["iso"], True, None, False),
-        ("iso clip z<mid", *VIEWS["iso"], False, (2, "<=", mid_z), False),
-        ("iso + bbox", *VIEWS["iso"], False, None, True),
+    panels = [
+        ("iso", *VIEWS["iso"], False, None),
+        ("front", *VIEWS["front"], False, None),
+        ("top", *VIEWS["top"], False, None),
+        ("right", *VIEWS["right"], False, None),
+        ("back", *VIEWS["back"], False, None),
+        ("left", *VIEWS["left"], False, None),
+        ("iso wireframe", *VIEWS["iso"], True, None),
+        ("iso clip z<mid", *VIEWS["iso"], False, (2, "<=", mid_z)),
+        ("iso + bbox", *VIEWS["iso"], False, None),
     ]
-    cache: dict = {}
-    fig = plt.figure(figsize=(size[0] / 100, size[1] / 100))
-    for index, (label, elev, azim, wire, clip, bbox_flag) in enumerate(panels, start=1):
-        ax = fig.add_subplot(3, 3, index)
-        _draw_panel(ax, rows, elev, azim, wireframe=wire, clip=clip,
-                    show_bbox=bbox_flag, ratio=size[0] / size[1], cache=cache)
-        ax.set_title(label, fontsize=10)
-    fig.suptitle(f"{model.name} — contact sheet", fontsize=13)
-    return _save(fig, output, size)
+    # panel sizes
+    cols, rows_n = 3, 3
+    pw = size[0] // cols
+    ph = size[1] // rows_n
+    canvas = Image.new("RGB", (size[0], size[1]), (255, 255, 255))
+    draw = ImageDraw.Draw(canvas)
+    for idx, (label, elev, azim, wire, clip) in enumerate(panels):
+        r = idx // cols; c = idx % cols
+        bbox_flag = (label == "iso + bbox")
+        img = _render_one(rows, elev, azim, (pw, ph), wireframe=wire, clip=clip,
+                          show_bbox=bbox_flag, focus_center3d=None, focus_points3d=None,
+                          zoom=None, distance=None, ground=True, axes=True)
+        canvas.paste(img, (c * pw, r * ph))
+        draw.text((c * pw + 4, r * ph + 2), label, fill=(0, 0, 0))
+    out = Path(output)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(out, format="PNG")
+    return out

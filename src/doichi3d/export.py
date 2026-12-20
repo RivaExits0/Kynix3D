@@ -85,7 +85,7 @@ def export_model(model: Model, output: str | Path, fmt: str | None = None, *,
 def _export_shapes(model: Model, shapes, target: Path, fmt: str, *,
                    fused: bool, tolerance: float) -> list[Path]:
     if fmt == "step":
-        model.backend.export_step([s._obj for s in shapes], target)  # noqa: SLF001
+        model.backend.export_step([s._obj for s in shapes], target)
         return [target]
     if fused or len(shapes) == 1:
         mesh = shapes[0].to_mesh(tolerance)

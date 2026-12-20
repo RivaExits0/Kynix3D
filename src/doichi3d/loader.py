@@ -107,8 +107,8 @@ def _load_model_inner(path: str | Path, backend: str | None = None) -> Model:
             "      m.add('body', box(40, 20, 10))\n"
             "      return m"
         )
-    if result._backend_name is None and backend is not None:  # noqa: SLF001 - same package
-        result._backend_name = backend  # noqa: SLF001
+    if result._backend_name is None and backend is not None:
+        result._backend_name = backend
     return result
 
 

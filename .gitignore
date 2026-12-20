@@ -1,37 +1,55 @@
 # Python
 __pycache__/
 *.py[cod]
-*.egg-info/
+*$py.class
+*.so
+.Python
 build/
+develop-eggs/
 dist/
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
+downloads/
+eggs/
+.eggs/
+parts/
+var/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
 .venv/
 venv/
+ENV/
 
-# Generated model exports (previews in examples/ are committed on purpose)
-*.stl
-*.step
-*.stp
-*.obj
-*.glb
-*.gltf
-*.3mf
-*.STL
-*.STEP
-*.STP
-*.OBJ
-*.GLB
-*.GLTF
-*.3MF
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
 
-# Editors / OS
+# Editors / IDEs
 .vscode/
 .idea/
+*.swp
+*.swo
+*~
+
+# OS
 .DS_Store
 Thumbs.db
 
-# Local scratch
+# Doichi3D generated
+*.stl
+*.step
+*.stp
+*.glb
+*.obj
 install.log
+
+# Local config
+.opencode/
+.claude/
+
+# Temp
 scratch/
+.tmp/

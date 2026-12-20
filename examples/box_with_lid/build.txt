@@ -1,0 +1,15 @@
+# Box with lid
+init box_with_lid
+# run inside project? commands assume cwd scene; use scene path via --scene if needed
+add cube --name body --size 60 40 25
+add cube --name cavity --size 54 34 24 --at 0 0 2.5
+subtract body cavity
+add cube --name lid --size 62 42 4 --at 0 0 14.5
+add cylinder --name handle --radius 6 --height 6 --at 0 0 19.5
+add cube --name foot --size 8 8 4
+duplicate foot foot2
+move foot2 --by 0 0 0
+# feet positions adjusted manually omitted for brevity
+check
+screenshot -o preview.png
+views -o sheet.png
