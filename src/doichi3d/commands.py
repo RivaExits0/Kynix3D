@@ -12,18 +12,28 @@ from typing import Any
 from .backends import get_backend, requested_backend
 from .errors import DoichiError
 from .scene import Scene, _make_primitive
+from .workspace import (
+    create_project, delete_project, duplicate_project, get_active_project,
+    list_projects, rename_project, set_active_project, workspace_dir,
+)
 
 SCENE_FILE = "scene.json"
 
 
-def _load_scene(path: str | Path | None = None) -> Scene:
-    if path is None:
+def _load_scene(path: str | Path | None = None,
+                project: str | Path | None = None) -> Scene:
+    if project is not None:
+        path = Path(project) / SCENE_FILE
+    elif path is None:
         path = Path.cwd() / SCENE_FILE
     return Scene.load(path)
 
 
-def _save_scene(scene: Scene, path: str | Path | None = None) -> None:
-    if path is None:
+def _save_scene(scene: Scene, path: str | Path | None = None,
+                project: str | Path | None = None) -> None:
+    if project is not None:
+        path = Path(project) / SCENE_FILE
+    elif path is None:
         path = Path.cwd() / SCENE_FILE
     scene.save(path)
 
@@ -35,13 +45,14 @@ def _list_parts(scene: Scene) -> list[str]:
 # -- init ------------------------------------------------------------------
 
 def cmd_init(args) -> int:
-    target = Path(args.dir or ".") / args.name
-    if target.exists() and any(target.iterdir()):
-        raise DoichiError(f"{target} already exists and is not empty; pick another name")
-    target.mkdir(parents=True, exist_ok=True)
-    scene = Scene(name=args.name, backend=args.backend or "auto")
-    scene.save(target / SCENE_FILE)
+    try:
+        target = create_project(args.name, args.dir, args.backend)
+    except DoichiError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    set_active_project(args.name, args.dir)
     print(f"created {target}/{SCENE_FILE}")
+    print(f"active project: {args.name}")
     print(f"next: cd {target} && doichi add cube --name body --size 40 20 12")
     return 0
 
@@ -70,7 +81,7 @@ def _primitive_args(prim: str, args) -> dict[str, Any]:
         raw = args.points or []
         pts = []
         # Accept either a flat list of numbers (x y x y ...) or pairs.
-        flat = []
+        flat: list[float] = []
         for item in raw:
             if isinstance(item, (list, tuple)):
                 flat.extend(item)
@@ -100,7 +111,7 @@ def _primitive_args(prim: str, args) -> dict[str, Any]:
 
 
 def cmd_add(args) -> int:
-    scene = _load_scene(args.scene)
+    scene = _load_scene(args.scene, args.project)
     if scene.has_part(args.name):
         raise DoichiError(
             f"duplicate part name {args.name!r}; existing parts: {scene.part_names()}"
@@ -117,7 +128,7 @@ def cmd_add(args) -> int:
         }
     )
     scene.history_index = len(scene.operations)
-    _save_scene(scene, args.scene)
+    _save_scene(scene, args.scene, args.project)
 
     shapes = _build_all(scene)
     shape = shapes.get(args.name)
@@ -146,24 +157,24 @@ def _op_boolean(scene: Scene, args, op: str) -> None:
     scene.operations.append({"op": op, "target": args.target, "tool": args.tool})
     scene.parts.pop(args.tool, None)
     scene.history_index = len(scene.operations)
-    _save_scene(scene, args.scene)
+    _save_scene(scene, args.scene, args.project)
     print(f"{op}: '{args.target}' {op}ed with '{args.tool}' (tool removed)")
 
 
 def cmd_subtract(args) -> int:
-    scene = _load_scene(args.scene)
+    scene = _load_scene(args.scene, args.project)
     _op_boolean(scene, args, "subtract")
     return 0
 
 
 def cmd_union(args) -> int:
-    scene = _load_scene(args.scene)
+    scene = _load_scene(args.scene, args.project)
     _op_boolean(scene, args, "union")
     return 0
 
 
 def cmd_intersect(args) -> int:
-    scene = _load_scene(args.scene)
+    scene = _load_scene(args.scene, args.project)
     _op_boolean(scene, args, "intersect")
     return 0
 
@@ -171,19 +182,19 @@ def cmd_intersect(args) -> int:
 # -- move / rotate / scale -------------------------------------------------
 
 def cmd_move(args) -> int:
-    scene = _load_scene(args.scene)
+    scene = _load_scene(args.scene, args.project)
     if not scene.has_part(args.name):
         _unknown(scene, args.name)
     by = [float(args.by[0]), float(args.by[1]), float(args.by[2])]
     scene.operations.append({"op": "move", "name": args.name, "by": by})
     scene.history_index = len(scene.operations)
-    _save_scene(scene, args.scene)
+    _save_scene(scene, args.scene, args.project)
     print(f"moved '{args.name}' by {by[0]:.2f} {by[1]:.2f} {by[2]:.2f}mm")
     return 0
 
 
 def cmd_rotate(args) -> int:
-    scene = _load_scene(args.scene)
+    scene = _load_scene(args.scene, args.project)
     if not scene.has_part(args.name):
         _unknown(scene, args.name)
     pivot = [float(args.pivot[0]), float(args.pivot[1]), float(args.pivot[2])] if args.pivot else None
@@ -197,14 +208,14 @@ def cmd_rotate(args) -> int:
         }
     )
     scene.history_index = len(scene.operations)
-    _save_scene(scene, args.scene)
+    _save_scene(scene, args.scene, args.project)
     where = f" around pivot {pivot}" if pivot else " around its center"
     print(f"rotated '{args.name}' {args.deg}° about {args.axis}{where}")
     return 0
 
 
 def cmd_scale(args) -> int:
-    scene = _load_scene(args.scene)
+    scene = _load_scene(args.scene, args.project)
     if not scene.has_part(args.name):
         _unknown(scene, args.name)
     factor = float(args.factor)
@@ -215,7 +226,7 @@ def cmd_scale(args) -> int:
         {"op": "scale", "name": args.name, "factor": factor, "pivot": pivot}
     )
     scene.history_index = len(scene.operations)
-    _save_scene(scene, args.scene)
+    _save_scene(scene, args.scene, args.project)
     where = f" around pivot {pivot}" if pivot else " around origin"
     print(f"scaled '{args.name}' by {factor}{where}")
     return 0
@@ -224,7 +235,7 @@ def cmd_scale(args) -> int:
 # -- rename / duplicate / delete / color ----------------------------------
 
 def cmd_rename(args) -> int:
-    scene = _load_scene(args.scene)
+    scene = _load_scene(args.scene, args.project)
     if not scene.has_part(args.old):
         _unknown(scene, args.old)
     if scene.has_part(args.new):
@@ -232,13 +243,13 @@ def cmd_rename(args) -> int:
     scene.operations.append({"op": "rename", "old": args.old, "new": args.new})
     scene.parts[args.new] = scene.parts.pop(args.old)
     scene.history_index = len(scene.operations)
-    _save_scene(scene, args.scene)
+    _save_scene(scene, args.scene, args.project)
     print(f"renamed '{args.old}' -> '{args.new}'")
     return 0
 
 
 def cmd_duplicate(args) -> int:
-    scene = _load_scene(args.scene)
+    scene = _load_scene(args.scene, args.project)
     if not scene.has_part(args.old):
         _unknown(scene, args.old)
     if scene.has_part(args.new):
@@ -246,30 +257,30 @@ def cmd_duplicate(args) -> int:
     scene.operations.append({"op": "duplicate", "old": args.old, "new": args.new})
     scene.parts[args.new] = scene.part_def_from_op(scene.operations[-1])  # type: ignore[attr-defined]
     scene.history_index = len(scene.operations)
-    _save_scene(scene, args.scene)
+    _save_scene(scene, args.scene, args.project)
     print(f"duplicated '{args.old}' -> '{args.new}'")
     return 0
 
 
 def cmd_delete(args) -> int:
-    scene = _load_scene(args.scene)
+    scene = _load_scene(args.scene, args.project)
     if not scene.has_part(args.name):
         _unknown(scene, args.name)
     scene.operations.append({"op": "delete", "name": args.name})
     del scene.parts[args.name]
     scene.history_index = len(scene.operations)
-    _save_scene(scene, args.scene)
+    _save_scene(scene, args.scene, args.project)
     print(f"deleted '{args.name}'")
     return 0
 
 
 def cmd_color(args) -> int:
-    scene = _load_scene(args.scene)
+    scene = _load_scene(args.scene, args.project)
     if not scene.has_part(args.name):
         _unknown(scene, args.name)
     scene.operations.append({"op": "color", "name": args.name, "color": args.color})
     scene.history_index = len(scene.operations)
-    _save_scene(scene, args.scene)
+    _save_scene(scene, args.scene, args.project)
     print(f"colored '{args.name}' {args.color}")
     return 0
 
@@ -277,7 +288,7 @@ def cmd_color(args) -> int:
 # -- list / info -----------------------------------------------------------
 
 def cmd_list(args) -> int:
-    scene = _load_scene(args.scene)
+    scene = _load_scene(args.scene, args.project)
     shapes = _build_all(scene)
     if args.json:
         report = {
@@ -305,7 +316,7 @@ def cmd_list(args) -> int:
 
 
 def cmd_info(args) -> int:
-    scene = _load_scene(args.scene)
+    scene = _load_scene(args.scene, args.project)
     if not scene.has_part(args.name):
         _unknown(scene, args.name)
     shapes = _build_all(scene)
@@ -336,29 +347,29 @@ def cmd_info(args) -> int:
 # -- undo / redo / history ------------------------------------------------
 
 def cmd_undo(args) -> int:
-    scene = _load_scene(args.scene)
+    scene = _load_scene(args.scene, args.project)
     if scene.history_index <= 0:
         print("nothing to undo")
         return 0
     scene.history_index -= 1
-    _save_scene(scene, args.scene)
+    _save_scene(scene, args.scene, args.project)
     print(f"undone: history at {scene.history_index}")
     return 0
 
 
 def cmd_redo(args) -> int:
-    scene = _load_scene(args.scene)
+    scene = _load_scene(args.scene, args.project)
     if scene.history_index >= len(scene.operations):
         print("nothing to redo")
         return 0
     scene.history_index += 1
-    _save_scene(scene, args.scene)
+    _save_scene(scene, args.scene, args.project)
     print(f"redone: history at {scene.history_index}")
     return 0
 
 
 def cmd_history(args) -> int:
-    scene = _load_scene(args.scene)
+    scene = _load_scene(args.scene, args.project)
     print(f"scene: {scene.name}  operations: {len(scene.operations)}  at: {scene.history_index}")
     for i, op in enumerate(scene.operations):
         mark = " <--" if i == scene.history_index - 1 else ""
@@ -374,7 +385,7 @@ def cmd_history(args) -> int:
 def cmd_check(args) -> int:
     from .validate import validate_model
 
-    scene = _load_scene(args.scene)
+    scene = _load_scene(args.scene, args.project)
     model = _build_model(scene)
     report = validate_model(model, strict=args.strict)
     if args.json:
@@ -395,7 +406,7 @@ def cmd_check(args) -> int:
 def cmd_screenshot(args) -> int:
     from .render import parse_clip, parse_highlight, render_model
 
-    scene = _load_scene(args.scene)
+    scene = _load_scene(args.scene, args.project)
     model = _build_model(scene)
     highlight = parse_highlight(model, _split_multi(args.highlight)) if args.highlight else None
     clip = parse_clip(args.section) if args.section else None
@@ -425,7 +436,7 @@ def cmd_screenshot(args) -> int:
 def cmd_views(args) -> int:
     from .render import contact_sheet, parse_highlight
 
-    scene = _load_scene(args.scene)
+    scene = _load_scene(args.scene, args.project)
     model = _build_model(scene)
     highlight = parse_highlight(model, _split_multi(args.highlight)) if args.highlight else None
     path = contact_sheet(
@@ -446,7 +457,7 @@ def cmd_views(args) -> int:
 def cmd_export(args) -> int:
     from .export import export_model
 
-    scene = _load_scene(args.scene)
+    scene = _load_scene(args.scene, args.project)
     model = _build_model(scene)
     paths = export_model(
         model,
@@ -614,3 +625,86 @@ def _build_shape_from_op(scene: Scene, name: str, be: Any, shapes_cache: dict) -
         raise DoichiError(f"unknown part {name!r}")
     shapes_cache[name] = all_shapes[name]
     return all_shapes[name]
+
+
+# -- workspace / project commands ------------------------------------------
+
+def cmd_projects(args) -> int:
+    ws = args.workspace
+    projects = list_projects(ws)
+    active = get_active_project(ws)
+    if args.json:
+        report = {
+            "workspace": str(workspace_dir(ws)),
+            "active": active,
+            "projects": projects,
+        }
+        print(json.dumps(report, indent=2))
+    else:
+        wd = workspace_dir(ws)
+        print(f"workspace: {wd}  active: {active or '(none)'}  "
+              f"projects: {len(projects)}")
+        for p in projects:
+            mark = " *" if p["name"] == active else "  "
+            print(f"{mark} {p['name']}: {p['parts']} parts, "
+                  f"{p['operations']} ops, "
+                  f"backend={p['backend']}")
+    return 0
+
+
+def cmd_use(args) -> int:
+    ws = args.workspace
+    projects = [p["name"] for p in list_projects(ws)]
+    if args.name not in projects:
+        raise DoichiError(
+            f"project {args.name!r} not found in {workspace_dir(ws)}; "
+            f"existing: {projects}"
+        )
+    set_active_project(args.name, ws)
+    print(f"active project: {args.name}")
+    return 0
+
+
+def cmd_rename_project(args) -> int:
+    ws = args.workspace
+    try:
+        rename_project(args.old, args.new, ws)
+    except DoichiError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(f"renamed project '{args.old}' -> '{args.new}'")
+    return 0
+
+
+def cmd_duplicate_project(args) -> int:
+    ws = args.workspace
+    try:
+        duplicate_project(args.old, args.new, ws)
+    except DoichiError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(f"duplicated project '{args.old}' -> '{args.new}'")
+    return 0
+
+
+def cmd_delete_project(args) -> int:
+    ws = args.workspace
+    try:
+        delete_project(args.name, ws, yes=args.yes)
+    except DoichiError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(f"deleted project '{args.name}'")
+    return 0
+
+
+# -- serve -----------------------------------------------------------------
+
+def cmd_serve(args) -> int:
+    try:
+        from .server import start_server
+    except ImportError as exc:
+        print(f"error: viewer server not available: {exc}", file=sys.stderr)
+        return 2
+    return start_server(args)
+

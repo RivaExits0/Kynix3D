@@ -40,8 +40,14 @@ from .commands import (
     cmd_intersect, cmd_list, cmd_move, cmd_redo, cmd_rename,
     cmd_rotate, cmd_scale, cmd_screenshot, cmd_subtract, cmd_undo, cmd_union,
     cmd_views,
+    cmd_projects, cmd_use, cmd_rename_project, cmd_duplicate_project,
+    cmd_delete_project, cmd_serve,
 )
 from .errors import DoichiError
+from .workspace import (
+    create_project, delete_project, duplicate_project, get_active_project,
+    list_projects, rename_project, set_active_project, workspace_dir,
+)
 
 
 SCENE_FILE = "scene.json"
@@ -153,7 +159,7 @@ def build_parser() -> argparse.ArgumentParser:
     # create
     p_create = sub.add_parser("create", help="create a new project")
     p_create.add_argument("name", help="project name")
-    p_create.add_argument("--dir", default=".", help="parent directory")
+    p_create.add_argument("--dir", default=".", help="parent directory for the project")
     p_create.add_argument("--backend", choices=("auto", "build123d", "mesh"),
                           default="auto", help="geometry backend")
     p_create.set_defaults(func=cmd_create)
@@ -355,6 +361,53 @@ def build_parser() -> argparse.ArgumentParser:
     p_batch = sub.add_parser("batch", help="run commands from a file")
     p_batch.add_argument("file", help="path to command file")
     p_batch.set_defaults(func=cmd_batch)
+
+    # workspace / projects
+    p_proj = sub.add_parser("projects", help="list projects in workspace")
+    p_proj.add_argument("--workspace", default=None, help="workspace directory")
+    p_proj.add_argument("--json", action="store_true", help="JSON output")
+    p_proj.set_defaults(func=cmd_projects)
+
+    p_use = sub.add_parser("use", help="set active project")
+    p_use.add_argument("name", help="project name")
+    p_use.add_argument("--workspace", default=None, help="workspace directory")
+    p_use.set_defaults(func=cmd_use)
+
+    p_rename_proj = sub.add_parser("rename-project", help="rename a project")
+    p_rename_proj.add_argument("old", help="current project name")
+    p_rename_proj.add_argument("new", help="new project name")
+    p_rename_proj.add_argument("--workspace", default=None, help="workspace directory")
+    p_rename_proj.set_defaults(func=cmd_rename_project)
+
+    p_dup_proj = sub.add_parser("duplicate-project", help="duplicate a project")
+    p_dup_proj.add_argument("old", help="source project name")
+    p_dup_proj.add_argument("new", help="new project name")
+    p_dup_proj.add_argument("--workspace", default=None, help="workspace directory")
+    p_dup_proj.set_defaults(func=cmd_duplicate_project)
+
+    p_del_proj = sub.add_parser("delete-project", help="delete a project")
+    p_del_proj.add_argument("name", help="project name")
+    p_del_proj.add_argument("--yes", action="store_true",
+                            help="confirm deletion")
+    p_del_proj.add_argument("--workspace", default=None, help="workspace directory")
+    p_del_proj.set_defaults(func=cmd_delete_project)
+
+    # serve
+    p_serve = sub.add_parser("serve", help="start live viewer server")
+    p_serve.add_argument("--port", type=int, default=8765, help="port")
+    p_serve.add_argument("--host", default="127.0.0.1", help="host")
+    p_serve.add_argument("--background", action="store_true",
+                         help="run in background")
+    p_serve.add_argument("--stop", action="store_true",
+                         help="stop background server")
+    p_serve.add_argument("--status", action="store_true",
+                         help="show server status")
+    p_serve.add_argument("--status-json", action="store_true",
+                         help="show server status as JSON")
+    p_serve.add_argument("--open", action="store_true",
+                         help="open browser")
+    p_serve.add_argument("--workspace", default=None, help="workspace directory")
+    p_serve.set_defaults(func=cmd_serve)
 
     return parser
 

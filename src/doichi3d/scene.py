@@ -17,6 +17,7 @@ from .errors import DoichiError
 
 SCENE_VERSION = "0.2.0"
 UNITS = "mm"
+SCENE_FILE = "scene.json"
 
 
 @dataclass
