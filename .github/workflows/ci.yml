@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  mesh:
+    name: mesh (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install package with test extra
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[test]"
+
+      - name: Run test suite
+        run: python -m pytest -q
+
+      - name: Smoke test (mesh backend)
+        env:
+          DOICHI3D_BACKEND: mesh
+        run: |
+          doichi3d info examples/box_with_lid/model.py --backend mesh
+          doichi3d validate examples/box_with_lid/model.py --backend mesh
+          doichi3d render examples/box_with_lid/model.py -o preview.png --backend mesh
+          test -s preview.png
+
+  cad:
+    name: cad (Python 3.12)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+
+      - name: Install package with test and cad extras
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[test,cad]"
+
+      - name: Run CAD tests only
+        run: python -m pytest -q -k "test_cad or test_mixed_backend or test_example_models_validate_on_cad_backend"

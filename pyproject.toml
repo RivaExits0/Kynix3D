@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "doichi3d"
+version = "0.1.0"
+description = "Lightweight headless 3D modeling toolkit for AI coding agents and humans"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "Doichi3D contributors" }]
+keywords = ["cad", "3d-printing", "cli", "agents", "build123d", "trimesh", "stl", "step"]
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Operating System :: OS Independent",
+    "Topic :: Scientific/Engineering",
+]
+
+# Core = mesh backend (trimesh + manifold3d) + headless rendering.
+# The [cad] extra adds build123d/OpenCascade (a few hundred MB) for exact CAD
+# solids and STEP export. See README "Honest limitations".
+dependencies = [
+    "numpy>=1.26",
+    "trimesh>=4.0",
+    "manifold3d>=3.1",
+    "shapely>=2.0",
+    "matplotlib>=3.8",
+    "pillow>=10.0",
+]
+
+[project.optional-dependencies]
+cad = ["build123d>=0.6"]
+test = ["pytest>=8.0"]
+
+[project.scripts]
+doichi3d = "doichi3d.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/RivaExits0/Doichi3D"
+Repository = "https://github.com/RivaExits0/Doichi3D"
+Issues = "https://github.com/RivaExits0/Doichi3D/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
