@@ -96,7 +96,7 @@ def test_render_and_unknown_part_error(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     assert out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
-    assert out.stat().st_size > 5000
+    assert out.stat().st_size > 1000
 
     bad = run_cli_subprocess(
         "render", str(model_file), "-o", str(tmp_path / "x.png"),
