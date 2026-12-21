@@ -88,6 +88,69 @@ class MeshBackend:
             major_segments=48, minor_segments=24,
         )
 
+    def revolve(self, profile: list[tuple[float, float]], angle_deg: float = 360.0,
+                sections: int = 64) -> trimesh.Trimesh:
+        """Lathe a closed (radius, z) profile around the Z axis.
+
+        ``profile`` points are ordered around the cross-section (either
+        winding works; normals are fixed afterwards). Radius 0 points are
+        allowed (poles become duplicated vertices, cleaned by to_mesh()).
+        """
+        if len(profile) < 3:
+            raise KynixError("revolve profile needs at least 3 points")
+        if sections < 3:
+            raise KynixError("revolve sections must be >= 3")
+        if not (0 < angle_deg <= 360):
+            raise KynixError("revolve angle must be in (0, 360]")
+        pts = [(float(r), float(z)) for r, z in profile]
+        if any(r < 0 for r, _ in pts):
+            raise KynixError("revolve profile radius must be >= 0")
+        full = angle_deg >= 360.0
+        rings = sections if full else sections + 1
+        thetas = [2 * np.pi * i / sections for i in range(rings)]
+        verts: list[tuple[float, float, float]] = []
+        for r, z in pts:
+            for th in thetas:
+                verts.append((r * np.cos(th), r * np.sin(th), z))
+        faces: list[tuple[int, int, int]] = []
+        n = len(pts)
+        for i in range(n):
+            i2 = (i + 1) % n
+            for j in range(sections):
+                j2 = (j + 1) % sections if full else j + 1
+                a = i * rings + j
+                b = i * rings + j2
+                c = i2 * rings + j2
+                d = i2 * rings + j
+                faces.append((a, b, c))
+                faces.append((a, c, d))
+        mesh = trimesh.Trimesh(vertices=np.array(verts, dtype=float),
+                               faces=np.array(faces), process=False)
+        mesh.fix_normals()
+        return mesh
+
+    def mirror(self, obj: trimesh.Trimesh, axis: str = "X") -> trimesh.Trimesh:
+        """Mirror across the world plane through the origin (axis = normal)."""
+        key = str(axis).upper()
+        if key not in ("X", "Y", "Z"):
+            raise KynixError(f"unknown mirror axis {axis!r}: use 'X', 'Y' or 'Z'")
+        scale = [1.0, 1.0, 1.0]
+        scale["XYZ".index(key)] = -1.0
+        out = obj.copy()
+        out.apply_scale(scale)
+        out.invert()  # negative determinant flipped winding; restore outward normals
+        return out
+
+    def subdivide(self, obj: trimesh.Trimesh, levels: int = 1) -> trimesh.Trimesh:
+        """Midpoint-subdivide the mesh ``levels`` times (finer facets)."""
+        if levels < 1:
+            raise KynixError("subdivide levels must be >= 1")
+        out = obj
+        for _ in range(int(levels)):
+            out = out.subdivide()
+        out.fix_normals()
+        return out
+
     def extrude_polygon(self, points: list[tuple[float, float]],
                         height: float) -> trimesh.Trimesh:
         try:

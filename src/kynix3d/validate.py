@@ -13,8 +13,10 @@ from .model import Model
 THIN_MM = 0.8
 
 
-def _issue(level: str, part: str | None, message: str) -> dict:
-    return {"level": level, "part": part, "message": message}
+def _issue(level: str, part: str | None, message: str,
+           hint: str | None = None) -> dict:
+    """One validation issue, with an agent-actionable fix hint when known."""
+    return {"level": level, "part": part, "message": message, "hint": hint}
 
 
 def validate_model(model: Model, tolerance: float = 0.1, *,
@@ -47,24 +49,43 @@ def validate_model(model: Model, tolerance: float = 0.1, *,
             "winding_consistent": winding,
         })
         if len(mesh.faces) == 0:
-            issues.append(_issue("error", name, "part has no faces (empty solid)"))
+            issues.append(_issue(
+                "error", name, "part has no faces (empty solid)",
+                hint="empty result: check primitive dimensions are > 0 and "
+                     "that no boolean cut removed the whole part"))
         if volume <= 1e-9:
-            issues.append(_issue("error", name, "part volume is zero"))
+            issues.append(_issue(
+                "error", name, "part volume is zero",
+                hint="the part collapsed: check boolean order (cutters must "
+                     "not engulf the part) and primitive dimensions"))
         if any(s <= 0 for s in size):
-            issues.append(_issue("error", name, f"degenerate size {size}; a dimension is zero"))
+            issues.append(_issue(
+                "error", name, f"degenerate size {size}; a dimension is zero",
+                hint="a size dimension is zero/negative — fix the primitive "
+                     "parameters (all dimensions must be > 0)"))
         if not watertight:
             issues.append(_issue(
                 "error", name,
                 "part is not watertight (open mesh); check booleans create a "
-                "closed solid -- slicers/STEP exports need a closed solid"))
+                "closed solid -- slicers/STEP exports need a closed solid",
+                hint="common cause: a cutter ending flush/coplanar with a "
+                     "face, or parts only touching at a face — overshoot "
+                     "cutters past pierced faces by a few mm and embed fused "
+                     "parts by ~0.5-2 mm instead of face contact"))
         if not winding:
-            issues.append(_issue("error", name, "part face winding is inconsistent"))
+            issues.append(_issue(
+                "error", name, "part face winding is inconsistent",
+                hint="inverted/inconsistent normals often follow negative "
+                     "scale or mirrored geometry — check transforms before "
+                     "this part in the operation history"))
         thin = [round(float(s), 3) for s in size if 0 < s < THIN_MM]
         if thin:
             issues.append(_issue(
                 "warning", name,
                 f"thin feature {thin} mm (< {THIN_MM} mm); likely to break when "
-                "3D printing or fail to mesh"))
+                "3D printing or fail to mesh",
+                hint=f"thicken the {thin} mm dimension(s) of {name!r} to at "
+                     f"least {THIN_MM} mm, or accept the risk for a display model"))
 
     if check_overlaps and len(meshes) > 1:
         import trimesh
@@ -89,7 +110,11 @@ def validate_model(model: Model, tolerance: float = 0.1, *,
                         "warning", None,
                         f"parts {a_name!r} and {b_name!r} overlap by "
                         f"{100 * inter_volume / smaller:.0f}% of the smaller part; "
-                        "union them (a + b) or move them apart if accidental"))
+                        "union them (a + b) or move them apart if accidental",
+                        hint="if accidental: move one part (kynix move / "
+                             "kynix_move_part) or run `kynix3d repair`. If "
+                             "intentional (wheels, struts, embedded details): "
+                             "union the parts or accept the assembly overlap"))
 
     lo, hi = model.bbox
     errors = [i for i in issues if i["level"] == "error"]

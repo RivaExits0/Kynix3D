@@ -92,6 +92,11 @@ so one shape can be reused in several parts/booleans).
 | `sphere(r, at=None)` | | centered |
 | `torus(major_r, minor_r, at=None)` | ring in XY plane, axis +Z | rotate it if you need another axis |
 | `extrude_polygon(points, h, at=None)` | 2D XY polygon extruded +Z | **exception:** spans z `0..h` before `at` (not centered in Z) |
+| `wedge(l, w, h, at=None)` | right wedge (triangular profile) | centered; vertical face at `-l/2` |
+| `pipe(r_out, r_in, h, at=None, axis="Z")` | hollow tube | `r_in=0` = solid cylinder |
+| `revolve(profile, angle=360, sections=64, at=None, axis="Z")` | lathe a closed `(radius, z)` profile around Z (Blender spin) | `angle<360` leaves an open wedge; use `cap` semantics via a closed profile |
+| `array(shape, offset, count)` | Blender array modifier (unioned stepped copies) | `count>=1` |
+| `shape.mirror(axis)` / `shape.subdivide(levels=1)` | mirror across a world plane / finer mesh facets | subdivide is mesh-backend only |
 
 Shape operations: `a + b` union, `a - b` cut, `a & b` intersect
 (`a | b` also union; `.union()/.cut()/.intersect()` methods exist too),
@@ -114,7 +119,9 @@ There are two CLI surfaces plus the MCP server. When in doubt trust
 | `subtract\|union\|intersect TARGET TOOL` | boolean ops (tool consumed) |
 | `move\|rotate\|scale\|rename\|duplicate\|delete\|color …` | edit parts (operation-logged, undoable) |
 | `list [--json]` / `info PART [--json]` | parts / one part (JSON has `scene_revision`) |
-| `screenshot -o PNG [render flags §4]` / `views -o PNG` | one view / 3x3 sheet |
+| `screenshot -o PNG [render flags §4]` / `views -o PNG` | one view / 3x3 sheet (add `--frame N` for an animated pose) |
+| `keyframe PART --frame N [--loc X Y Z] [--rotate-axis A --rotate-deg D] [--scale F]` | pose keyframe (interpolated, undoable) |
+| `animate -o OUT.gif --frames 0:24` | keyframed GIF with a fixed camera |
 | `check [--json] [--strict]` / `lint` | validate scene (§6) |
 | `repair [--json]` | separate intersecting parts — **do not run blindly** on intentional-overlap models (e.g. `examples/lamborghini`) |
 | `export -o OUT [--format F] [--fused\|--per-part]` | STL/STEP/GLB/OBJ/3MF |
@@ -137,10 +144,14 @@ There are two CLI surfaces plus the MCP server. When in doubt trust
 
 **MCP** (`pip install -e ".[mcp]"`, then `kynix3d-mcp --workspace DIR`):
 `kynix_create/read/edit/list_files` (confined, etag-checked, atomic),
-`kynix_check/get_info/measure/preview/export`, `kynix_interference/section/
-mass_properties/print_report/clear_cache`. Preview renders are cached by
-scene content hash — any edit invalidates them. All tools return structured
-`{ok, error:{code,message}}` results.
+`kynix_check/get_info/measure/preview/export` (preview accepts `frame=`),
+`kynix_interference/section/mass_properties/print_report/clear_cache`,
+semantic editing `kynix_add_part/move_part/rotate_part/scale_part/
+delete_part/rename_part/set_color/boolean/undo/redo` (trial-built before
+saving — a failed edit never touches the file), `kynix_distance` (clearance),
+and animation `kynix_keyframe/export_animation`. Preview renders are cached
+by scene content hash — any edit invalidates them. All tools return structured
+`{ok, error:{code,message}}` results; validation issues carry `hint`s.
 
 Common model-surface flags: `--backend auto|build123d|mesh`,
 `--tolerance MM` (default `0.1`, tessellation fineness), `--verbose`

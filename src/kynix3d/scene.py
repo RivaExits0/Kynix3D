@@ -22,7 +22,7 @@ UNITS = "mm"
 SCENE_FILE = "scene.json"
 
 _PRIMITIVES = {"cube", "box", "cylinder", "sphere", "cone", "torus",
-               "polygon", "wedge", "pipe"}
+               "polygon", "wedge", "pipe", "revolve"}
 
 # Required fields per operation kind (operation-log schema).
 _OP_REQUIRED: dict[str, tuple[str, ...]] = {
@@ -37,6 +37,7 @@ _OP_REQUIRED: dict[str, tuple[str, ...]] = {
     "duplicate": ("old", "new"),
     "delete": ("name",),
     "color": ("name",),
+    "keyframe": ("name", "frame"),
 }
 
 
@@ -97,6 +98,26 @@ def validate_operations(operations: Any) -> None:
         elif kind == "scale":
             if not _is_number(op["factor"]) or float(op["factor"]) <= 0:
                 raise KynixError(f"{where}: 'factor' must be a number > 0")
+        elif kind == "keyframe":
+            frame = op["frame"]
+            if not isinstance(frame, int) or isinstance(frame, bool) or frame < 0:
+                raise KynixError(f"{where}: 'frame' must be an integer >= 0")
+            if not isinstance(op["name"], str) or not op["name"]:
+                raise KynixError(f"{where}: 'name' must be a part name string")
+            loc = op.get("loc")
+            if loc is not None and (not isinstance(loc, (list, tuple))
+                                    or len(loc) != 3
+                                    or not all(_is_number(v) for v in loc)):
+                raise KynixError(f"{where}: 'loc' must be [x, y, z] numbers")
+            rot = op.get("rot")
+            if rot is not None:
+                if (not isinstance(rot, dict) or not _is_number(rot.get("deg"))
+                        or str(rot.get("axis", "Z")).upper() not in ("X", "Y", "Z")):
+                    raise KynixError(
+                        f"{where}: 'rot' must be {{'axis': 'X|Y|Z', 'deg': number}}")
+            if "scale" in op and (not _is_number(op["scale"])
+                                  or float(op["scale"]) <= 0):
+                raise KynixError(f"{where}: 'scale' must be a number > 0")
         else:  # delete / color
             if not isinstance(op["name"], str) or not op["name"]:
                 raise KynixError(f"{where}: 'name' must be a part name string")
@@ -481,4 +502,10 @@ def _make_primitive(be: Any, prim: str, params: dict) -> "Shape":
         elif isinstance(axis, str) and axis.upper() == "Y":
             tube = tube.rotate("X", -90)
         return tube.translate(at)
+    if prim == "revolve":
+        pts = [tuple(float(c) for c in p) for p in params["points"]]
+        angle = float(params.get("angle", 360))
+        seg = int(params.get("segments", 64))
+        at = tuple(float(v) for v in params.get("at", (0, 0, 0)))
+        return Shape(be.revolve(pts, angle, seg), be).translate(at)
     raise KynixError(f"unknown primitive {prim!r}")

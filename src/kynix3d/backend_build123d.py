@@ -105,6 +105,47 @@ class Build123dBackend:
             "extrude_polygon failed in build123d (" + "; ".join(errors) + ")"
         )
 
+    def revolve(self, profile: list[tuple[float, float]], angle_deg: float = 360.0,
+                sections: int = 64) -> Any:
+        """Revolve a closed (radius, z) profile face around the Z axis."""
+        if len(profile) < 3:
+            raise KynixError("revolve profile needs at least 3 points")
+        if not (0 < angle_deg <= 360):
+            raise KynixError("revolve angle must be in (0, 360]")
+        if any(float(r) < 0 for r, _ in profile):
+            raise KynixError("revolve profile radius must be >= 0")
+        bd = self.bd
+        pts = [bd.Vector(float(r), 0, float(z)) for r, z in profile]
+        wire = bd.Wire.make_polygon(pts, close=True)
+        try:
+            face = bd.Face.make_from_wires(wire)
+        except Exception:
+            face = bd.Face(wire)
+        try:
+            return bd.Solid.revolve(face, float(angle_deg),
+                                    bd.Axis((0, 0, 0), (0, 0, 1)))
+        except Exception as exc:
+            raise KynixError(f"build123d revolve failed: {exc}") from exc
+
+    def mirror(self, obj: Any, axis: str = "X") -> Any:
+        """Mirror across the world plane through the origin (axis = normal)."""
+        key = str(axis).upper()
+        planes = {"X": "Plane.YZ", "Y": "Plane.XZ", "Z": "Plane.XY"}
+        if key not in planes:
+            raise KynixError(f"unknown mirror axis {axis!r}: use 'X', 'Y' or 'Z'")
+        bd = self.bd
+        plane = bd.Plane.YZ if key == "X" else bd.Plane.XZ if key == "Y" else bd.Plane.XY
+        try:
+            return obj.mirror(plane)
+        except Exception as exc:
+            raise KynixError(f"build123d mirror failed: {exc}") from exc
+
+    def subdivide(self, obj: Any, levels: int = 1) -> Any:
+        raise KynixError(
+            "subdivide is a mesh-backend operation (finer facets); "
+            "CAD solids are already exact — tessellate finer with tolerance instead"
+        )
+
     # -- transforms ---------------------------------------------------------
     def translate(self, obj: Any, offset: Vec3) -> Any:
         bd = self.bd

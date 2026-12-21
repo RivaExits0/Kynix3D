@@ -135,7 +135,14 @@ def render_model(model: Model, output: str | Path, *, view: str = "iso",
                  zoom: float | None = None, distance: float | None = None,
                  size: tuple[int, int] = (900, 675), tolerance: float = 0.1,
                  title: str | None = None, ground: bool = True,
-                 axes: bool = True) -> Path:
+                 axes: bool = True,
+                 bounds: tuple[Vec3, Vec3] | None = None) -> Path:
+    """Render ``model`` to a PNG.
+
+    ``bounds`` overrides the auto-framing box (min, max in mm) — animation
+    passes the union bounds over all frames so the camera stays fixed and
+    motion is actually visible between frames.
+    """
     for name in (only or []) + (hide or []):
         model.part(name)
     if focus is not None:
@@ -173,10 +180,14 @@ def render_model(model: Model, output: str | Path, *, view: str = "iso",
 
     e, a = _resolve_view(view, elev, azim)
 
-    # Scene bounds
-    all_verts = np.vstack([m["vertices"] for m in meshes])
-    lo = all_verts.min(axis=0)
-    hi = all_verts.max(axis=0)
+    # Scene bounds (caller-provided fixed bounds win — animation framing)
+    if bounds is not None:
+        lo = np.asarray(bounds[0], dtype=float)
+        hi = np.asarray(bounds[1], dtype=float)
+    else:
+        all_verts = np.vstack([m["vertices"] for m in meshes])
+        lo = all_verts.min(axis=0)
+        hi = all_verts.max(axis=0)
     center = (lo + hi) / 2
     extent = float((hi - lo).max())
     if extent == 0:

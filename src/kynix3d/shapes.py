@@ -77,6 +77,16 @@ class Shape:
         """Bevel all edges (build123d backend only, v0.1)."""
         return Shape(self.backend.chamfer(self._obj, float(length)), self.backend)
 
+    def mirror(self, axis: str = "X") -> "Shape":
+        """Mirror across the world plane through the origin (axis = plane normal)."""
+        return Shape(self.backend.mirror(self._obj, str(axis).upper()),
+                     self.backend)
+
+    def subdivide(self, levels: int = 1) -> "Shape":
+        """Finer mesh facets (mesh backend only; see backend error on CAD)."""
+        return Shape(self.backend.subdivide(self._obj, int(levels)),
+                     self.backend)
+
     def scale(self, factor: float) -> "Shape":
         """Uniform scale about the origin. Returns a new shape."""
         if factor <= 0:
@@ -264,6 +274,68 @@ def torus(major_radius: float, minor_radius: float, *,
     be = get_backend(backend)
     shape = Shape(be.torus(float(major_radius), float(minor_radius)), be)
     return _finish(shape, at, None)
+
+
+def wedge(length: float, width: float, height: float, *,
+          at: Vec3 | None = None, backend: str | None = None) -> Shape:
+    """Right wedge: triangular profile in XY extruded along Z, centered.
+
+    The vertical face is at x=-length/2; the slope descends toward +X.
+    Volume is length*width*height/2.
+    """
+    if min(length, width, height) <= 0:
+        raise KynixError("wedge dimensions must all be > 0")
+    be = get_backend(backend)
+    tri = [(-length / 2, -width / 2), (length / 2, -width / 2),
+           (-length / 2, width / 2)]
+    shape = Shape(be.extrude_polygon(tri, float(height)), be)
+    shape = shape.translate((0, 0, -float(height) / 2))
+    return _finish(shape, at, None)
+
+
+def pipe(outer_radius: float, inner_radius: float, height: float, *,
+         at: Vec3 | None = None, axis: str | Vec3 = "Z",
+         backend: str | None = None) -> Shape:
+    """Hollow tube (cylinder shell) along ``axis``, centered at origin/``at``."""
+    if outer_radius <= 0 or height <= 0:
+        raise KynixError("pipe outer radius and height must be > 0")
+    if not (0 <= inner_radius < outer_radius):
+        raise KynixError("pipe inner radius must be >= 0 and < outer radius")
+    be = get_backend(backend)
+    outer = Shape(be.cylinder(float(outer_radius), float(height), 64), be)
+    if inner_radius > 0:
+        inner = Shape(be.cylinder(float(inner_radius), float(height) + 2.0, 64), be)
+        shape = outer.cut(inner)
+    else:
+        shape = outer
+    return _finish(shape, at, axis)
+
+
+def revolve(profile: list[tuple[float, float]], *,
+            angle: float = 360.0, sections: int = 64,
+            at: Vec3 | None = None, axis: str | Vec3 = "Z",
+            backend: str | None = None) -> Shape:
+    """Lathe a closed (radius, z) profile around the Z axis (Blender "spin").
+
+    ``profile`` is a closed polygon cross-section: radius >= 0 from the axis,
+    z along it. A rectangle [(5,0),(15,0),(15,10),(5,10)] makes a tube;
+    [(0,0),(10,0),(0,10)] makes a cone. ``angle`` < 360 leaves a wedge open.
+    """
+    be = get_backend(backend)
+    shape = Shape(be.revolve([(float(r), float(z)) for r, z in profile],
+                             float(angle), int(sections)), be)
+    return _finish(shape, at, axis)
+
+
+def array(shape: Shape, offset: Vec3, count: int) -> Shape:
+    """Blender-style array modifier: ``count`` copies stepped by ``offset``, unioned."""
+    if count < 1:
+        raise KynixError(f"array count must be >= 1, got {count}")
+    result = shape
+    for i in range(1, int(count)):
+        step = tuple(float(offset[k]) * i for k in range(3))
+        result = result.union(shape.translate(step))
+    return result
 
 
 def extrude_polygon(points: list[tuple[float, float]], height: float, *,

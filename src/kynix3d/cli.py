@@ -35,7 +35,8 @@ import sys
 from pathlib import Path
 
 from .commands import (
-    cmd_add, cmd_batch, cmd_check, cmd_color, cmd_repair,
+    cmd_add, cmd_animate, cmd_batch, cmd_check, cmd_color, cmd_keyframe,
+    cmd_repair,
     cmd_delete, cmd_duplicate, cmd_export, cmd_history,
     cmd_info, cmd_init as cmd_create,
     cmd_intersect, cmd_list, cmd_move, cmd_redo, cmd_rename,
@@ -172,7 +173,8 @@ def build_parser() -> argparse.ArgumentParser:
     # add
     p_add = sub.add_parser("add", help="add a primitive part")
     p_add.add_argument("primitive", choices=("cube", "box", "cylinder",
-                        "sphere", "cone", "torus", "polygon", "wedge", "pipe"),
+                        "sphere", "cone", "torus", "polygon", "wedge", "pipe",
+                        "revolve"),
                        help="primitive type")
     _add_common(p_add)
     p_add.add_argument("--name", required=True, help="part name")
@@ -197,6 +199,10 @@ def build_parser() -> argparse.ArgumentParser:
                        dest="outer_radius", help="outer radius (mm)")
     p_add.add_argument("--inner-radius", type=float,
                        dest="inner_radius", help="inner radius (mm)")
+    p_add.add_argument("--angle", type=float, default=360,
+                       help="revolve angle in degrees (default 360)")
+    p_add.add_argument("--segments", type=int, default=64,
+                       help="revolve segments (default 64)")
     p_add.set_defaults(func=cmd_add)
 
     # subtract / union / intersect
@@ -311,9 +317,37 @@ def build_parser() -> argparse.ArgumentParser:
     p_ss.add_argument("--bbox", action="store_true",
                       help="draw bounding box")
     p_ss.add_argument("--title", default=None, help="title text")
+    p_ss.add_argument("--frame", type=int, default=None,
+                      help="render the animated pose at this frame (keyframe ops)")
     p_ss.add_argument("--tolerance", type=float, default=0.1,
                       help="mesh tessellation (mm)")
     p_ss.set_defaults(func=cmd_screenshot)
+
+    # keyframe
+    p_kf = sub.add_parser("keyframe", help="record an animation pose delta for a part")
+    _add_common(p_kf)
+    p_kf.add_argument("name", help="part name")
+    p_kf.add_argument("--frame", type=int, required=True, help="frame number (>= 0)")
+    p_kf.add_argument("--loc", nargs=3, type=float, metavar=("X", "Y", "Z"),
+                      default=None, help="translation delta (mm)")
+    p_kf.add_argument("--rotate-axis", choices=("x", "y", "z"), default=None,
+                      help="rotation axis")
+    p_kf.add_argument("--rotate-deg", type=float, default=0.0, help="rotation (degrees)")
+    p_kf.add_argument("--scale", type=float, default=None, help="uniform scale factor")
+    p_kf.set_defaults(func=cmd_keyframe)
+
+    # animate (GIF)
+    p_anim = sub.add_parser("animate", help="render an animated GIF from keyframes")
+    _add_common(p_anim)
+    p_anim.add_argument("-o", "--output", required=True, help="output .gif path")
+    p_anim.add_argument("--frames", default="0:12",
+                        help="frame range, e.g. '0:24' (default 0:12)")
+    p_anim.add_argument("--view", choices=sorted(
+        {"front", "back", "right", "left", "top", "bottom",
+         "iso", "iso_back"}), default="iso", help="named view")
+    p_anim.add_argument("--size", default="480x360", help="WIDTHxHEIGHT px per frame")
+    p_anim.add_argument("--tolerance", type=float, default=0.1)
+    p_anim.set_defaults(func=cmd_animate)
 
     # views
     p_views = sub.add_parser("views", help="3x3 contact sheet")

@@ -32,6 +32,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `list --json`), and operation-log schema validation on load and save.
 - `examples/lamborghini/model.py` wedge supercar test model (intentional
   overlap warnings; do not `repair` it blindly).
+- Geometry: `wedge`, `pipe` and `revolve` (lathe) primitives, `mirror`,
+  `array` and mesh `subdivide` modifiers (both backends where applicable),
+  per-part PBR colors in GLB exports, and a `revolve` scene primitive.
+- Agent tooling: semantic MCP scene editing (add/move/rotate/scale/delete/
+  rename/color/boolean/undo/redo, transactional trial-build before save),
+  `kynix_distance` clearance queries, and actionable `hint`s on validation
+  issues.
+- Animation: pose `keyframe` operations with linear interpolation,
+  `kynix3d keyframe`, `screenshot --frame`, `kynix3d animate` GIF export with
+  a fixed camera, MCP `kynix_keyframe` / `kynix_export_animation` /
+  preview `frame=`.
 
 ### Fixed
 

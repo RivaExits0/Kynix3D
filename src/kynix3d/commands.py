@@ -101,6 +101,20 @@ def _primitive_args(prim: str, args) -> dict[str, Any]:
         params["inner_radius"] = float(args.inner_radius)
         params["height"] = float(args.height)
         params["axis"] = args.axis.upper()
+    elif prim == "revolve":
+        raw = args.points or []
+        flat: list[float] = []
+        for item in raw:
+            if isinstance(item, (list, tuple)):
+                flat.extend(item)
+            else:
+                flat.append(item)
+        if len(flat) < 6 or len(flat) % 2 != 0:
+            raise KynixError("revolve profile needs at least 3 points (r z pairs)")
+        params["points"] = [[float(flat[i]), float(flat[i + 1])]
+                            for i in range(0, len(flat), 2)]
+        params["angle"] = float(args.angle)
+        params["segments"] = int(args.segments)
     else:
         raise KynixError(f"unknown primitive {prim!r}")
 
@@ -481,13 +495,76 @@ def cmd_check(args) -> int:
     return 0 if report["ok"] else 1
 
 
+# -- keyframe / animate ------------------------------------------------------
+
+def cmd_keyframe(args) -> int:
+    from .animation import add_keyframe
+
+    scene = _load_scene(args.scene, args.project)
+    if not scene.has_part(args.name):
+        _unknown(scene, args.name)
+    op = add_keyframe(
+        scene, args.name, int(args.frame),
+        loc=args.loc, rot_axis=args.rotate_axis, rot_deg=args.rotate_deg or 0.0,
+        scale=args.scale,
+    )
+    _save_scene(scene, args.scene, args.project)
+    print(f"keyframe: '{args.name}' @ frame {op['frame']} "
+          f"loc={op.get('loc', [0, 0, 0])} rot={op.get('rot')} "
+          f"scale={op.get('scale', 1)} (revision {scene.revision})")
+    return 0
+
+
+def cmd_animate(args) -> int:
+    import shutil
+    import tempfile
+
+    from PIL import Image
+
+    from .animation import animated_model, parse_frame_range
+    from .render import render_model
+
+    scene = _load_scene(args.scene, args.project)
+    frames = parse_frame_range(args.frames)
+    out = Path(args.output)
+    if out.suffix.lower() != ".gif":
+        raise KynixError(
+            f"animation output must be a .gif file, got {args.output!r}")
+    tmpdir = Path(tempfile.mkdtemp(prefix="kynix-anim-"))
+    images = []
+    try:
+        models = [animated_model(scene, fr) for fr in frames]
+        lo = [min(m.bbox[0][k] for m in models) for k in range(3)]
+        hi = [max(m.bbox[1][k] for m in models) for k in range(3)]
+        for fr, model in zip(frames, models):
+            png = tmpdir / f"frame_{fr:04d}.png"
+            render_model(model, png, view=args.view,
+                         size=_parse_size(args.size), tolerance=args.tolerance,
+                         ground=False, axes=False,
+                         bounds=(tuple(lo), tuple(hi)))
+            images.append(Image.open(png).convert("RGB").copy())
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    images[0].save(out, save_all=True, append_images=images[1:],
+                   duration=100, loop=0, optimize=False)
+    print(f"animation: {out} ({out.stat().st_size} bytes, "
+          f"{len(frames)} frames {frames[0]}..{frames[-1]})")
+    return 0
+
+
 # -- screenshot / views ----------------------------------------------------
 
 def cmd_screenshot(args) -> int:
     from .render import parse_clip, parse_highlight, render_model
 
     scene = _load_scene(args.scene, args.project)
-    model = _build_model(scene)
+    if getattr(args, "frame", None) is not None:
+        from .animation import animated_model
+
+        model = animated_model(scene, int(args.frame))
+    else:
+        model = _build_model(scene)
     highlight = parse_highlight(model, _split_multi(args.highlight)) if args.highlight else None
     clip = parse_clip(args.section) if args.section else None
     path = render_model(

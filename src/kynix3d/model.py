@@ -158,12 +158,30 @@ class Model:
                 for name, part in self._parts.items()}
 
     def to_scene(self, tolerance: float = 0.1):
-        """Build a trimesh Scene with one named node per part."""
+        """Build a trimesh Scene with one named, colored node per part.
+
+        Each part gets a PBR material with its display color so GLB exports
+        carry per-part colors (STL/OBJ ignore materials, as usual).
+        """
         import trimesh
 
         scene = trimesh.Scene()
-        for name, mesh in self.to_meshes(tolerance).items():
-            scene.add_geometry(mesh, node_name=name, geom_name=name)
+        meshes = self.to_meshes(tolerance)
+        for part in self:
+            mesh = meshes[part.name]
+            try:
+                import matplotlib.colors as mcolors
+
+                rgb = mcolors.to_rgb(self.color_of(part))
+                material = trimesh.visual.material.PBRMaterial(
+                    name=part.name,
+                    baseColorFactor=[float(rgb[0]), float(rgb[1]),
+                                     float(rgb[2]), 1.0],
+                )
+                mesh.visual = trimesh.visual.TextureVisuals(material=material)
+            except Exception:
+                pass  # older trimesh without PBR support: plain geometry
+            scene.add_geometry(mesh, node_name=part.name, geom_name=part.name)
         return scene
 
     def __repr__(self) -> str:  # pragma: no cover - debugging aid

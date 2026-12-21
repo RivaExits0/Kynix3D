@@ -18,7 +18,19 @@ Then inspect, validate and export it with the ``kynix3d`` CLI
 from .backends import default_backend_name, get_backend
 from .errors import KynixError
 from .model import Model, Part
-from .shapes import Shape, box, cone, cylinder, extrude_polygon, sphere, torus
+from .shapes import (
+    Shape,
+    array,
+    box,
+    cone,
+    cylinder,
+    extrude_polygon,
+    pipe,
+    revolve,
+    sphere,
+    torus,
+    wedge,
+)
 
 __version__ = "0.2.0"
 
@@ -28,12 +40,16 @@ __all__ = [
     "Part",
     "Shape",
     "__version__",
+    "array",
     "box",
     "cone",
     "cylinder",
     "default_backend_name",
     "extrude_polygon",
     "get_backend",
+    "pipe",
+    "revolve",
     "sphere",
     "torus",
+    "wedge",
 ]

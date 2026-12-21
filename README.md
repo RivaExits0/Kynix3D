@@ -88,7 +88,8 @@ if __name__ == "__main__":
 
 Building blocks:
 
-- **Primitives:** `box`, `cylinder`, `sphere`, `cone`, `torus`, `extrude_polygon` — centered at the origin unless `at=` is given; cylinders and cones run along +Z unless `axis=` says otherwise.
+- **Primitives:** `box`, `cylinder`, `sphere`, `cone`, `torus`, `extrude_polygon`, `wedge`, `pipe`, `revolve` (lathe a closed `(radius, z)` profile around Z — Blender's "spin") — centered at the origin unless `at=` is given; cylinders and cones run along +Z unless `axis=` says otherwise.
+- **Modifiers:** `shape.mirror(axis)` (Blender mirror), `array(shape, offset, count)` (array modifier, unioned copies), `shape.subdivide(levels)` (mesh backend; finer facets). Per-part colors ride along into GLB exports as PBR materials.
 - **Booleans:** `a + b` (union), `a - b` (cut), `a & b` (intersect), or the named methods `.union()`, `.cut()`, `.intersect()`. Operations return new shapes; the receiver is unchanged.
 - **Transforms:** `.translate((x, y, z))` and `.rotate(axis, degrees)`.
 - **CAD-only finishing:** `.fillet(radius)` and `.chamfer(length)` round/bevel edges on the build123d backend only (all edges; see limitations).
@@ -123,6 +124,8 @@ Two CLI surfaces share the same geometry/render/validate/export core. Run
 | `kynix3d repair` | Separate genuinely intersecting parts (recorded in history; never run blindly on intentional-overlap models). |
 | `kynix3d export -o OUT [--format F] [--fused\|--per-part]` | Export STL/STEP/GLB/OBJ/3MF. |
 | `kynix3d undo\|redo\|history`, `kynix3d batch FILE` | Operation-log history and scripted command files. |
+| `kynix3d keyframe PART --frame N [--loc X Y Z] [--rotate-axis A --rotate-deg D] [--scale F]` | Record an animation pose keyframe (interpolated; undoable). |
+| `kynix3d animate -o OUT.gif --frames 0:24 [--view V] [--size WxH]` | Render keyframed motion to a GIF with a fixed camera. `screenshot --frame N` renders one animated pose. |
 | `kynix3d projects\|use\|rename-project\|duplicate-project\|delete-project` | Workspace project management. |
 | `kynix3d serve` | Browser viewer server (live project sidebar + 3D view). |
 
@@ -195,6 +198,13 @@ parameters (`.kynix_cache/renders/`), so any edit invalidates stale images;
 | `kynix_mass_properties` | Volume/area/centroid, mass at a given density. |
 | `kynix_print_report` | Printability: validation, thin walls, steep overhangs, bed fit, estimated mass. |
 | `kynix_clear_cache` | Clear the render cache. |
+| `kynix_add_part` / `kynix_move_part` / `kynix_rotate_part` / `kynix_scale_part` / `kynix_delete_part` / `kynix_rename_part` / `kynix_set_color` / `kynix_boolean` | Semantic scene editing — trial-built, then saved atomically with a new `scene_revision`; failed edits never touch the file. |
+| `kynix_undo` / `kynix_redo` | Walk the operation log. |
+| `kynix_distance` | Part clearance: intersection volume, exact bbox gap, approximate vertex distance. |
+| `kynix_keyframe` / `kynix_export_animation` | Pose keyframes + animated GIF export (preview also accepts `frame=`). |
+
+Validation issues (`kynix_check` / `--json`) carry agent-actionable `hint`s
+(how to fix thin walls, overlaps, open meshes, bed overflow, …).
 
 ## Output formats
 
@@ -284,8 +294,7 @@ Implemented: scene editor + operation log, model.py workflow, browser viewer, MC
 Planned directions — **not implemented**:
 
 - Per-edge fillet/chamfer selection (v0.x fillets apply to all edges).
-- Animation/keyframes in the scene operation log.
-- Richer materials (beyond per-part color) in exports and previews.
+- Richer materials beyond base color (roughness/metalness/texture maps) in exports and previews.
 - Sculpting/freeform modeling (see "Honest limitations" — use Blender for that).
 
 ## License

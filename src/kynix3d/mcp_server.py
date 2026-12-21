@@ -22,7 +22,11 @@ fresh against Kynix3D's own scene.json operation-log model):
 Tools: kynix_create, kynix_read, kynix_edit, kynix_list_files,
 kynix_check, kynix_get_info, kynix_measure, kynix_preview, kynix_export,
 kynix_interference, kynix_section, kynix_mass_properties,
-kynix_print_report, kynix_clear_cache.
+kynix_print_report, kynix_clear_cache, plus semantic scene editing
+(kynix_add_part, kynix_move_part, kynix_rotate_part, kynix_scale_part,
+kynix_delete_part, kynix_rename_part, kynix_set_color, kynix_boolean,
+kynix_undo, kynix_redo, kynix_distance) and animation
+(kynix_keyframe, kynix_export_animation, preview ``frame=``).
 """
 
 from __future__ import annotations
@@ -159,6 +163,190 @@ def clear_cache(ws: AgentWorkspace, cache: RenderCache) -> dict:
     try:
         removed = cache.clear()
         return _ok(removed=removed, cache=cache.stats())
+    except Exception as exc:
+        return _from_exception(exc)
+
+
+# --------------------------------------------------------------------------
+# semantic scene editing (transactional: trial-build before save)
+# --------------------------------------------------------------------------
+
+_PRIMITIVE_PARAMS: dict[str, list[str]] = {
+    "cube": ["size"], "box": ["size"],
+    "cylinder": ["radius", "height"],
+    "sphere": ["radius"],
+    "cone": ["radius_bottom", "radius_top", "height"],
+    "torus": ["major_radius", "minor_radius"],
+    "polygon": ["points", "height"],
+    "wedge": ["length", "width", "height"],
+    "pipe": ["outer_radius", "inner_radius", "height"],
+    "revolve": ["points"],
+}
+
+
+def _require_part(scene: Scene, name: str) -> None:
+    if name not in scene.parts:
+        raise KynixError(
+            f"unknown part {name!r}; existing parts: {scene.part_names()}"
+        )
+
+
+def _mutate_scene(ws: AgentWorkspace, path: str, mutate) -> dict:
+    """Load scene, apply ``mutate(scene)``, trial-build, then save atomically.
+
+    On any error the file on disk is untouched (the mutation only ever
+    reaches disk through the final atomic save).
+    """
+    try:
+        scene, sabs, rel, _etag, _raw = _load_scene(ws, path)
+        mutate(scene)
+        scene.history_index = len(scene.operations)
+        shapes = scene.build_shapes()  # trial build: fail before saving
+        scene.save(sabs)
+        parts = []
+        for name in scene.part_names():
+            shape = shapes.get(name)
+            if shape is None:
+                continue
+            parts.append({
+                "name": name,
+                "size_mm": _round3(shape.size),
+                "volume_mm3": round(float(shape.volume_mm3), 4),
+            })
+        return _ok(path=rel, scene_revision=scene.revision,
+                   parts=parts, part_names=scene.part_names())
+    except Exception as exc:
+        return _from_exception(exc)
+
+
+def add_part(ws: AgentWorkspace, path: str, name: str, primitive: str,
+             params: dict | None = None, color: str | None = None) -> dict:
+    """Add a primitive part to a scene (params per primitive, see hints)."""
+    def mutate(scene: Scene) -> None:
+        prim = "cube" if primitive == "box" else primitive
+        if prim not in _PRIMITIVE_PARAMS:
+            raise KynixError(
+                f"unknown primitive {primitive!r}; use one of "
+                f"{sorted(set(_PRIMITIVE_PARAMS))}"
+            )
+        if scene.has_part(name):
+            raise KynixError(
+                f"duplicate part name {name!r}; existing parts: {scene.part_names()}"
+            )
+        p = dict(params or {})
+        missing = [k for k in _PRIMITIVE_PARAMS[prim] if k not in p]
+        if missing:
+            raise KynixError(
+                f"primitive {prim!r} needs params {missing}; "
+                f"full param set: {_PRIMITIVE_PARAMS[prim]} "
+                "(plus optional 'at': [x,y,z] center offset in mm)"
+            )
+        scene.operations.append({
+            "op": "add", "primitive": prim, "name": name,
+            "params": p, "color": color,
+        })
+    return _mutate_scene(ws, path, mutate)
+
+
+def move_part(ws: AgentWorkspace, path: str, name: str, by: list) -> dict:
+    def mutate(scene: Scene) -> None:
+        _require_part(scene, name)
+        if len(by) != 3:
+            raise KynixError(f"'by' must be [dx, dy, dz], got {by!r}")
+        scene.operations.append(
+            {"op": "move", "name": name, "by": [float(v) for v in by]})
+    return _mutate_scene(ws, path, mutate)
+
+
+def rotate_part(ws: AgentWorkspace, path: str, name: str, axis: str = "Z",
+                deg: float = 0.0, pivot: list | None = None) -> dict:
+    def mutate(scene: Scene) -> None:
+        _require_part(scene, name)
+        if str(axis).upper() not in ("X", "Y", "Z"):
+            raise KynixError(f"unknown axis {axis!r}; use 'X', 'Y' or 'Z'")
+        scene.operations.append({
+            "op": "rotate", "name": name, "axis": str(axis).upper(),
+            "deg": float(deg),
+            "pivot": [float(v) for v in pivot] if pivot else None,
+        })
+    return _mutate_scene(ws, path, mutate)
+
+
+def scale_part(ws: AgentWorkspace, path: str, name: str, factor: float,
+               pivot: list | None = None) -> dict:
+    def mutate(scene: Scene) -> None:
+        _require_part(scene, name)
+        if float(factor) <= 0:
+            raise KynixError(f"scale factor must be > 0, got {factor}")
+        scene.operations.append({
+            "op": "scale", "name": name, "factor": float(factor),
+            "pivot": [float(v) for v in pivot] if pivot else None,
+        })
+    return _mutate_scene(ws, path, mutate)
+
+
+def delete_part(ws: AgentWorkspace, path: str, name: str) -> dict:
+    def mutate(scene: Scene) -> None:
+        _require_part(scene, name)
+        scene.operations.append({"op": "delete", "name": name})
+    return _mutate_scene(ws, path, mutate)
+
+
+def rename_part(ws: AgentWorkspace, path: str, old: str, new: str) -> dict:
+    def mutate(scene: Scene) -> None:
+        _require_part(scene, old)
+        if scene.has_part(new):
+            raise KynixError(
+                f"duplicate part name {new!r}; existing parts: {scene.part_names()}")
+        scene.operations.append({"op": "rename", "old": old, "new": new})
+    return _mutate_scene(ws, path, mutate)
+
+
+def set_part_color(ws: AgentWorkspace, path: str, name: str, color: str) -> dict:
+    def mutate(scene: Scene) -> None:
+        _require_part(scene, name)
+        scene.operations.append({"op": "color", "name": name, "color": color})
+    return _mutate_scene(ws, path, mutate)
+
+
+def boolean_parts(ws: AgentWorkspace, path: str, target: str, tool: str,
+                  op: str = "subtract") -> dict:
+    def mutate(scene: Scene) -> None:
+        if op not in ("subtract", "union", "intersect"):
+            raise KynixError(
+                f"unknown boolean op {op!r}; use subtract, union or intersect")
+        if target == tool:
+            raise KynixError(f"cannot {op} a part with itself")
+        _require_part(scene, target)
+        _require_part(scene, tool)
+        scene.operations.append({"op": op, "target": target, "tool": tool})
+    return _mutate_scene(ws, path, mutate)
+
+
+def undo_scene(ws: AgentWorkspace, path: str) -> dict:
+    try:
+        scene, sabs, rel, _etag, _raw = _load_scene(ws, path)
+        if scene.history_index <= 0:
+            return _ok(path=rel, scene_revision=scene.revision, undone=False,
+                       message="nothing to undo")
+        scene.history_index -= 1
+        scene.save(sabs)
+        return _ok(path=rel, scene_revision=scene.revision, undone=True,
+                   part_names=scene.part_names())
+    except Exception as exc:
+        return _from_exception(exc)
+
+
+def redo_scene(ws: AgentWorkspace, path: str) -> dict:
+    try:
+        scene, sabs, rel, _etag, _raw = _load_scene(ws, path)
+        if scene.history_index >= len(scene.operations):
+            return _ok(path=rel, scene_revision=scene.revision, redone=False,
+                       message="nothing to redo")
+        scene.history_index += 1
+        scene.save(sabs)
+        return _ok(path=rel, scene_revision=scene.revision, redone=True,
+                   part_names=scene.part_names())
     except Exception as exc:
         return _from_exception(exc)
 
@@ -320,12 +508,30 @@ def measure_scene(ws: AgentWorkspace, path: str, part: str | None = None) -> dic
         return _from_exception(exc)
 
 
+def keyframe_scene(ws: AgentWorkspace, path: str, name: str, frame: int, *,
+                   loc: list | None = None, rot_axis: str | None = None,
+                   rot_deg: float = 0.0, scale: float | None = None) -> dict:
+    """Record a pose keyframe for a part and save the scene atomically."""
+    try:
+        from .animation import add_keyframe
+
+        scene, sabs, rel, _etag, _raw = _load_scene(ws, path)
+        op = add_keyframe(scene, name, int(frame), loc=loc,
+                          rot_axis=rot_axis, rot_deg=float(rot_deg),
+                          scale=scale)
+        scene.save(sabs)
+        return _ok(path=rel, scene_revision=scene.revision, keyframe=op)
+    except Exception as exc:
+        return _from_exception(exc)
+
+
 def preview_scene(ws: AgentWorkspace, cache: RenderCache, path: str, *,
                   output: str | None = None, view: str = "iso",
                   width: int = 900, height: int = 675,
                   only: list[str] | None = None, hide: list[str] | None = None,
                   clip: str | None = None, wireframe: bool = False,
-                  tolerance: float = 0.1, use_cache: bool = True) -> dict:
+                  tolerance: float = 0.1, use_cache: bool = True,
+                  frame: int | None = None) -> dict:
     try:
         from .render import parse_clip, render_model
 
@@ -345,7 +551,7 @@ def preview_scene(ws: AgentWorkspace, cache: RenderCache, path: str, *,
             "view": view, "width": int(width), "height": int(height),
             "only": only, "hide": hide, "clip": clip,
             "wireframe": bool(wireframe), "tolerance": float(tolerance),
-            "scene_revision": scene.revision,
+            "scene_revision": scene.revision, "frame": frame,
         }
         key = cache.key_for(raw, params)
         cached_path = cache.get(key) if use_cache else None
@@ -354,7 +560,12 @@ def preview_scene(ws: AgentWorkspace, cache: RenderCache, path: str, *,
             out_abs.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(cached_path, out_abs)
         else:
-            model = scene.build_model()
+            if frame is not None:
+                from .animation import animated_model
+
+                model = animated_model(scene, int(frame))
+            else:
+                model = scene.build_model()
             render_model(
                 model, out_abs, view=view,
                 only=only, hide=hide,
@@ -371,7 +582,59 @@ def preview_scene(ws: AgentWorkspace, cache: RenderCache, path: str, *,
                         "check view/clip/part filters")
         info = _file_info(ws, out_abs)
         return _ok(view=view, cached=cached, nonwhite_pixels=nonwhite,
-                   cache_key=key, **info)
+                   cache_key=key, frame=frame, **info)
+    except Exception as exc:
+        return _from_exception(exc)
+
+
+def export_animation(ws: AgentWorkspace, path: str, *,
+                     output: str | None = None, frames: str = "0:12",
+                     view: str = "iso", width: int = 480, height: int = 360,
+                     tolerance: float = 0.1) -> dict:
+    """Render an animated GIF from the scene's keyframes."""
+    try:
+        import tempfile as _tempfile
+
+        from PIL import Image
+
+        from .animation import animated_model, parse_frame_range
+        from .render import render_model
+
+        if not (50 <= int(width) <= 4000 and 50 <= int(height) <= 4000):
+            raise KynixError("animation frame size must be within 50..4000 px")
+        frame_list = parse_frame_range(frames)
+        scene, _abs, rel, _etag, _raw = _load_scene(ws, path)
+        stem = _sanitize_stem(scene.name)
+        out_rel = output or f"previews/{stem}-animation.gif"
+        out_abs = ws.resolve(out_rel)
+        if out_abs.suffix.lower() != ".gif":
+            raise AgentWorkspaceError(
+                "invalid_output",
+                f"animation output must be a .gif file, got {out_rel!r}")
+        cache_dir = ws.root / CACHE_DIRNAME
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        tmpdir = Path(_tempfile.mkdtemp(prefix="anim-", dir=str(cache_dir)))
+        images = []
+        try:
+            models = [animated_model(scene, fr) for fr in frame_list]
+            lo = [min(m.bbox[0][k] for m in models) for k in range(3)]
+            hi = [max(m.bbox[1][k] for m in models) for k in range(3)]
+            for fr, model in zip(frame_list, models):
+                png = tmpdir / f"f{fr:04d}.png"
+                render_model(model, png, view=view,
+                             size=(int(width), int(height)),
+                             tolerance=float(tolerance),
+                             ground=False, axes=False,
+                             bounds=(tuple(lo), tuple(hi)))
+                images.append(Image.open(png).convert("RGB").copy())
+        finally:
+            shutil.rmtree(tmpdir, ignore_errors=True)
+        out_abs.parent.mkdir(parents=True, exist_ok=True)
+        images[0].save(out_abs, save_all=True, append_images=images[1:],
+                       duration=100, loop=0, optimize=False)
+        info = _file_info(ws, out_abs)
+        return _ok(scene_path=rel, frames=frame_list,
+                   frame_count=len(frame_list), **info)
     except Exception as exc:
         return _from_exception(exc)
 
@@ -451,6 +714,52 @@ def interference_scene(ws: AgentWorkspace, path: str, *,
                 })
         pairs.sort(key=lambda p: -p["intersection_volume_mm3"])
         return _ok(path=rel, pairs=pairs, interference_count=len(pairs))
+    except Exception as exc:
+        return _from_exception(exc)
+
+
+def part_distance(ws: AgentWorkspace, path: str, a_name: str, b_name: str,
+                  *, tolerance: float = 0.1) -> dict:
+    """Clearance between two parts: intersection, bbox gap, approx distance.
+
+    ``bbox_gap_mm`` is an exact lower bound (0 when bounding boxes overlap);
+    ``vertex_distance_mm`` is an approximate upper bound from mesh vertices
+    (KD-tree), so the true clearance lies between the two when they differ.
+    """
+    try:
+        scene, _abs, rel, _etag, _raw = _load_scene(ws, path)
+        shapes = scene.build_shapes()
+        for n in (a_name, b_name):
+            if n not in shapes:
+                raise KynixError(
+                    f"unknown part {n!r}; existing parts: {list(shapes)}")
+        model = scene.build_model()
+        meshes = model.to_meshes(float(tolerance))
+        ma, mb = meshes[a_name], meshes[b_name]
+        alo, ahi = ma.bounds
+        blo, bhi = mb.bounds
+        gaps = [max(0.0, max(blo[k] - ahi[k], alo[k] - bhi[k])) for k in range(3)]
+        bbox_gap = float(sum(g * g for g in gaps) ** 0.5)
+        inter_vol = 0.0
+        if bbox_gap == 0.0 and ma.is_watertight and mb.is_watertight:
+            try:
+                inter_vol = _intersection_volume(ma, mb)
+            except Exception:
+                inter_vol = 0.0
+        vertex_dist = None
+        if inter_vol <= 1e-7:
+            from scipy.spatial import cKDTree
+
+            tree = cKDTree(mb.vertices)
+            dists, _idx = tree.query(ma.vertices, k=1)
+            vertex_dist = round(float(dists.min()), 4) if len(dists) else None
+        return _ok(
+            path=rel, a=a_name, b=b_name,
+            intersecting=inter_vol > 1e-7,
+            intersection_volume_mm3=round(inter_vol, 4),
+            bbox_gap_mm=round(bbox_gap, 4),
+            vertex_distance_mm=vertex_dist,
+        )
     except Exception as exc:
         return _from_exception(exc)
 
@@ -604,6 +913,9 @@ def print_report(ws: AgentWorkspace, path: str, *,
                 "level": "error", "part": None,
                 "message": f"model footprint {size[0]:.1f}x{size[1]:.1f} mm "
                            f"exceeds bed {bed_x_mm}x{bed_y_mm} mm (flat orientation)",
+                "hint": "rotate the model (kynix_rotate_part / --rotate), "
+                        "scale it down, split it into per-part exports "
+                        "(--per-part), or use a larger bed parameter",
             })
         errors = [i for i in issues if i["level"] == "error"]
         return _ok(
@@ -732,12 +1044,34 @@ def create_server(workspace_root: str | Path | None = None, *,
                       hide: list[str] | None = None,
                       clip: str | None = None, wireframe: bool = False,
                       tolerance: float = 0.1,
-                      use_cache: bool = True) -> dict[str, Any]:
-        """Render a real PNG preview (cached by scene content + params)."""
+                      use_cache: bool = True,
+                      frame: int | None = None) -> dict[str, Any]:
+        """Render a real PNG preview (cached by scene content + params).
+        With ``frame`` set, renders the animated pose at that frame."""
         return preview_scene(ws, cache, path, output=output, view=view,
                              width=width, height=height, only=only, hide=hide,
                              clip=clip, wireframe=wireframe,
-                             tolerance=tolerance, use_cache=use_cache)
+                             tolerance=tolerance, use_cache=use_cache,
+                             frame=frame)
+
+    @server.tool(name="kynix_keyframe", annotations=_WRITE)
+    def kynix_keyframe(path: str, name: str, frame: int,
+                       loc: list | None = None,
+                       rot_axis: str | None = None, rot_deg: float = 0.0,
+                       scale: float | None = None) -> dict[str, Any]:
+        """Record a pose keyframe (loc delta / rotation about part center / scale)."""
+        return keyframe_scene(ws, path, name, frame, loc=loc,
+                              rot_axis=rot_axis, rot_deg=rot_deg, scale=scale)
+
+    @server.tool(name="kynix_export_animation", annotations=_IDEMPOTENT_WRITE)
+    def kynix_export_animation(path: str, output: str | None = None,
+                               frames: str = "0:12", view: str = "iso",
+                               width: int = 480, height: int = 360,
+                               tolerance: float = 0.1) -> dict[str, Any]:
+        """Render an animated GIF from the scene's keyframes."""
+        return export_animation(ws, path, output=output, frames=frames,
+                                view=view, width=width, height=height,
+                                tolerance=tolerance)
 
     @server.tool(name="kynix_export", annotations=_IDEMPOTENT_WRITE)
     def kynix_export(path: str, output: str | None = None,
@@ -779,6 +1113,71 @@ def create_server(workspace_root: str | Path | None = None, *,
                             bed_x_mm=bed_x_mm, bed_y_mm=bed_y_mm,
                             tolerance=tolerance)
 
+    # -- semantic scene editing (transactional, structured) ------------------
+    @server.tool(name="kynix_add_part", annotations=_WRITE)
+    def kynix_add_part(path: str, name: str, primitive: str,
+                       params: dict | None = None,
+                       color: str | None = None) -> dict[str, Any]:
+        """Add a primitive part to a scene (e.g. primitive='cube',
+        params={'size': [40, 20, 12], 'at': [0, 0, 6]}). Trial-built before
+        saving; on error the scene file is untouched."""
+        return add_part(ws, path, name, primitive, params, color)
+
+    @server.tool(name="kynix_move_part", annotations=_WRITE)
+    def kynix_move_part(path: str, name: str, by: list) -> dict[str, Any]:
+        """Translate a part by [dx, dy, dz] mm."""
+        return move_part(ws, path, name, by)
+
+    @server.tool(name="kynix_rotate_part", annotations=_WRITE)
+    def kynix_rotate_part(path: str, name: str, axis: str = "Z",
+                          deg: float = 0.0,
+                          pivot: list | None = None) -> dict[str, Any]:
+        """Rotate a part (around its center unless pivot is given)."""
+        return rotate_part(ws, path, name, axis, deg, pivot)
+
+    @server.tool(name="kynix_scale_part", annotations=_WRITE)
+    def kynix_scale_part(path: str, name: str, factor: float,
+                         pivot: list | None = None) -> dict[str, Any]:
+        """Scale a part uniformly (factor > 0)."""
+        return scale_part(ws, path, name, factor, pivot)
+
+    @server.tool(name="kynix_delete_part", annotations=_WRITE)
+    def kynix_delete_part(path: str, name: str) -> dict[str, Any]:
+        """Delete a part (undoable via kynix_undo)."""
+        return delete_part(ws, path, name)
+
+    @server.tool(name="kynix_rename_part", annotations=_WRITE)
+    def kynix_rename_part(path: str, old: str, new: str) -> dict[str, Any]:
+        """Rename a part."""
+        return rename_part(ws, path, old, new)
+
+    @server.tool(name="kynix_set_color", annotations=_WRITE)
+    def kynix_set_color(path: str, name: str, color: str) -> dict[str, Any]:
+        """Set a part's display/export color."""
+        return set_part_color(ws, path, name, color)
+
+    @server.tool(name="kynix_boolean", annotations=_WRITE)
+    def kynix_boolean(path: str, target: str, tool: str,
+                      op: str = "subtract") -> dict[str, Any]:
+        """Boolean: subtract|union|intersect target with tool (tool consumed)."""
+        return boolean_parts(ws, path, target, tool, op)
+
+    @server.tool(name="kynix_undo", annotations=_WRITE)
+    def kynix_undo(path: str) -> dict[str, Any]:
+        """Undo the last scene operation."""
+        return undo_scene(ws, path)
+
+    @server.tool(name="kynix_redo", annotations=_WRITE)
+    def kynix_redo(path: str) -> dict[str, Any]:
+        """Redo the last undone scene operation."""
+        return redo_scene(ws, path)
+
+    @server.tool(name="kynix_distance", annotations=_READ_ONLY)
+    def kynix_distance(path: str, a: str, b: str,
+                       tolerance: float = 0.1) -> dict[str, Any]:
+        """Clearance between two parts (intersection + bbox gap + approx distance)."""
+        return part_distance(ws, path, a, b, tolerance=tolerance)
+
     @server.tool(name="kynix_clear_cache", annotations=_IDEMPOTENT_WRITE)
     def kynix_clear_cache() -> dict[str, Any]:
         """Clear the dependency-aware render cache."""
@@ -815,20 +1214,33 @@ if __name__ == "__main__":  # pragma: no cover
 __all__ = [
     "CACHE_DIRNAME",
     "RenderCache",
+    "add_part",
+    "boolean_parts",
     "check_scene",
     "clear_cache",
     "create_file",
     "create_server",
+    "delete_part",
     "edit_file",
+    "export_animation",
     "export_scene",
     "get_info",
+    "keyframe_scene",
     "interference_scene",
     "list_files",
     "main",
     "mass_properties",
     "measure_scene",
+    "move_part",
+    "part_distance",
     "preview_scene",
     "print_report",
     "read_file",
+    "redo_scene",
+    "rename_part",
+    "rotate_part",
+    "scale_part",
     "section_scene",
+    "set_part_color",
+    "undo_scene",
 ]

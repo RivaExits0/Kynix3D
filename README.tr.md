@@ -194,7 +194,12 @@ Araçlar: `kynix_create`, `kynix_read`, `kynix_edit`, `kynix_list_files`,
 `kynix_check`, `kynix_get_info`, `kynix_measure`, `kynix_preview`
 (içerik-hash'li render önbelleği), `kynix_export`, `kynix_interference`,
 `kynix_section`, `kynix_mass_properties`, `kynix_print_report`,
-`kynix_clear_cache`. `mcp` paketi opsiyoneldir; çekirdek CLI onsuz çalışır.
+`kynix_clear_cache`, ayrıca semantik sahne düzenleme araçları
+(`kynix_add_part`, `kynix_move_part`, `kynix_rotate_part`, `kynix_scale_part`,
+`kynix_delete_part`, `kynix_rename_part`, `kynix_set_color`, `kynix_boolean`,
+`kynix_undo`, `kynix_redo`, `kynix_distance`) ve animasyon araçları
+(`kynix_keyframe`, `kynix_export_animation`). `mcp` paketi opsiyoneldir;
+çekirdek CLI onsuz çalışır.
 
 ## Çıktı biçimleri
 
