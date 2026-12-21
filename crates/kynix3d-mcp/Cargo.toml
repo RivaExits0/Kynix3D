@@ -1,0 +1,21 @@
+[package]
+name = "kynix3d-mcp"
+version = "0.3.0"
+edition = "2021"
+description = "Kynix3D MCP (Model Context Protocol) server"
+
+[[bin]]
+name = "kynix3d-mcp"
+path = "src/main.rs"
+
+[[bin]]
+name = "kynix3d-http"
+path = "src/http_server.rs"
+
+[dependencies]
+kynix3d-core = { path = "../kynix3d-core" }
+# We implement a minimal stdio MCP server without heavy deps
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+image = "0.25"
+http = "0.2"

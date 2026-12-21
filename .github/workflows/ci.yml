@@ -8,60 +8,65 @@ permissions:
   contents: read
 
 jobs:
-  mesh:
-    name: mesh (Python ${{ matrix.python-version }})
-    runs-on: ubuntu-latest
+  test:
+    name: test (Rust ${{ matrix.rust }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.10", "3.11", "3.12"]
+        rust: [stable]
+        os: [ubuntu-latest]
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
         with:
-          python-version: ${{ matrix.python-version }}
-          cache: pip
-          cache-dependency-path: pyproject.toml
+          toolchain: stable
 
-      - name: Install package with test and mcp extras
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e ".[test,mcp]"
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock') }}
+
+      - name: Build release
+        run: cargo build --release
 
       - name: Run test suite
-        run: python -m pytest -q
+        run: cargo test --release --workspace
 
-      - name: Smoke test (mesh backend)
-        env:
-          KYNIX3D_BACKEND: mesh
+      - name: Smoke test CLI
         run: |
-          kynix3d model info examples/box_with_lid/model.py --backend mesh
-          kynix3d model validate examples/box_with_lid/model.py --backend mesh
-          kynix3d model render examples/box_with_lid/model.py -o preview.png --backend mesh
+          ./target/release/kynix3d create ci_test --backend mesh
+          cd ci_test
+          ../target/release/kynix3d add box --name body --size 40 20 10 --at 0 0 0
+          ../target/release/kynix3d add cylinder --name knob --radius 5 --height 6 --at 0 0 10.5
+          ../target/release/kynix3d list
+          ../target/release/kynix3d check
+          ../target/release/kynix3d screenshot -o preview.png
           test -s preview.png
-          kynix3d-mcp --help
+          ../target/release/kynix3d views -o contact_sheet.png --ssao
+          test -s contact_sheet.png
+          ../target/release/kynix3d export -o model.stl
+          test -s model.stl
+          cd ..
+          rm -rf ci_test
 
-  cad:
-    name: cad (Python 3.12)
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: pip
-          cache-dependency-path: pyproject.toml
-
-      - name: Install package with test and cad extras
+      - name: Smoke test MCP server (stdio JSON-RPC)
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e ".[test,cad]"
-
-      - name: Run CAD tests only
-        run: python -m pytest -q -k "test_cad or test_mixed_backend or test_example_models_validate_on_cad_backend"
+          printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
+            '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"kynix_add","arguments":{"name":"box1","primitive":"box","size":[10,10,10]}}}' \
+            '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"kynix_pipe","arguments":{"pipe":{"op":{"Primitive":{"kind":"box","params":{"size":{"Arr":[{"Num":10},{"Num":10},{"Num":10}]}}}},"next":null}}}}' \
+            '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"kynix_check","arguments":{"strict":false}}}' \
+            '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"kynix_lint","arguments":{}}}' \
+            | ./target/release/kynix3d-mcp > /tmp/mcp_out.txt
+          grep -q '"ok":true' /tmp/mcp_out.txt
+          grep -q 'box1' /tmp/mcp_out.txt
+          grep -q 'vertex_count' /tmp/mcp_out.txt
