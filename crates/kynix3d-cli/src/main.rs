@@ -494,7 +494,15 @@ fn cmd_screenshot(
 
     let rmeshes: Vec<RenderMesh> = meshes
         .iter()
-        .map(|(name, m)| RenderMesh::from_mesh(m, Vec3::new(100.0, 150.0, 200.0)))
+        .map(|(name, m)| {
+            let color = scene
+                .parts
+                .get(name)
+                .and_then(|p| p.color.as_deref())
+                .map(parse_hex_color)
+                .unwrap_or(Vec3::new(100.0, 150.0, 200.0));
+            RenderMesh::from_mesh(m, color)
+        })
         .collect();
 
     let camera = Camera::default();
@@ -536,7 +544,15 @@ fn cmd_views(output: &Path, ssao: bool) -> Result<i32> {
 
     let rmeshes: Vec<RenderMesh> = meshes
         .iter()
-        .map(|(name, m)| RenderMesh::from_mesh(m, Vec3::new(100.0, 150.0, 200.0)))
+        .map(|(name, m)| {
+            let color = scene
+                .parts
+                .get(name)
+                .and_then(|p| p.color.as_deref())
+                .map(parse_hex_color)
+                .unwrap_or(Vec3::new(100.0, 150.0, 200.0));
+            RenderMesh::from_mesh(m, color)
+        })
         .collect();
 
     let camera = Camera::default();
@@ -894,6 +910,20 @@ fn build_primitive_from_scene(primitive: &str, params: &serde_json::Value) -> Re
     };
 
     pp.build()
+}
+
+fn parse_hex_color(value: &str) -> Vec3 {
+    let raw = value.trim().trim_start_matches('#');
+    if raw.len() == 6 {
+        if let Ok(rgb) = u32::from_str_radix(raw, 16) {
+            return Vec3::new(
+                ((rgb >> 16) & 0xff) as f64,
+                ((rgb >> 8) & 0xff) as f64,
+                (rgb & 0xff) as f64,
+            );
+        }
+    }
+    Vec3::new(100.0, 150.0, 200.0)
 }
 
 fn cmd_serve(port: u16) -> Result<i32> {
