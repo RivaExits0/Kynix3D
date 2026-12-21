@@ -280,3 +280,92 @@ def test_cli_keyframe_screenshot_frame_and_animate(tmp_path):
     from PIL import Image
 
     assert getattr(Image.open(gif), "n_frames", 1) == 5
+
+
+# -- diff / sheet / point query / bed layout -------------------------------------
+
+from kynix3d.mcp_server import (  # noqa: E402
+    arrange_on_bed,
+    diff_scenes,
+    part_at_point,
+    preview_sheet,
+)
+
+
+def _two_cube_scene(ws, dirname="pair2"):
+    scene = Scene(name=dirname, backend="mesh")
+    scene.operations = [
+        {"op": "add", "primitive": "cube", "name": "a",
+         "params": {"size": [10, 10, 10], "at": [0, 0, 0]}, "color": None},
+        {"op": "add", "primitive": "cube", "name": "b",
+         "params": {"size": [10, 10, 10], "at": [50, 0, 0]}, "color": "#ff0000"},
+    ]
+    scene.history_index = 2
+    scene.save(ws.root / dirname / "scene.json")
+    return f"{dirname}/scene.json"
+
+
+def test_diff_scenes_added_removed_changed(ws):
+    rel = _two_cube_scene(ws)
+    scene_b = Scene.load(ws.root / rel)
+    scene_b.operations.append({"op": "delete", "name": "a"})
+    scene_b.operations.append(
+        {"op": "add", "primitive": "sphere", "name": "c",
+         "params": {"radius": 3}, "color": None})
+    scene_b.operations.append({"op": "color", "name": "b", "color": "#00ff00"})
+    scene_b.history_index = len(scene_b.operations)
+    scene_b.save(ws.root / "pair2b" / "scene.json")
+
+    r = diff_scenes(ws, rel, "pair2b/scene.json")
+    assert r["ok"] is True, r
+    assert r["added"] == ["c"]
+    assert r["removed"] == ["a"]
+    assert [c["name"] for c in r["changed"]] == ["b"]
+    assert r["changed"][0]["fields"]["color"] == ["#ff0000", "#00ff00"]
+
+
+def test_preview_sheet_nonblank_and_cached(ws):
+    rel = _two_cube_scene(ws)
+    cache = RenderCache(ws.root)
+    r = preview_sheet(ws, cache, rel, width=600, height=450, tolerance=0.5)
+    assert r["ok"] is True, r
+    assert r["nonwhite_pixels"] > 1000
+    r2 = preview_sheet(ws, cache, rel, width=600, height=450, tolerance=0.5)
+    assert r2["cached"] is True and r2["cache_key"] == r["cache_key"]
+
+
+def test_part_at_point_inside_and_nearest(ws):
+    rel = _two_cube_scene(ws)
+    r = part_at_point(ws, rel, [0, 0, 0], tolerance=0.5)
+    assert r["ok"] is True, r
+    assert r["inside_parts"] == ["a"]
+    r = part_at_point(ws, rel, [20, 0, 0], tolerance=0.5)
+    assert r["inside_parts"] == []
+    assert r["nearest"]["name"] in ("a", "b")
+    assert r["nearest"]["bbox_distance_mm"] == pytest.approx(15.0)
+
+
+def test_arrange_on_bed_dry_run_and_apply(ws):
+    rel = _two_cube_scene(ws)
+    before = (ws.root / rel).read_bytes()
+    r = arrange_on_bed(ws, rel, bed_x_mm=60, bed_y_mm=60, gap_mm=2)
+    assert r["ok"] is True, r
+    assert r["applied"] is False
+    assert (ws.root / rel).read_bytes() == before  # dry-run never writes
+    # placements do not overlap in XY and fit the bed
+    rects = []
+    for pl in r["placements"]:
+        x, y = pl["to_min_xy"]
+        w, d = pl["size_xy_mm"]
+        rects.append((x, y, x + w, y + d))
+        assert x + w <= 60 and y + d <= 60
+    for i in range(len(rects)):
+        for j in range(i + 1, len(rects)):
+            ax0, ay0, ax1, ay1 = rects[i]
+            bx0, by0, bx1, by1 = rects[j]
+            overlap = ax0 < bx1 and bx0 < ax1 and ay0 < by1 and by0 < ay1
+            assert not overlap
+
+    r2 = arrange_on_bed(ws, rel, bed_x_mm=60, bed_y_mm=60, gap_mm=2, apply=True)
+    assert r2["ok"] is True and r2["applied"] is True
+    assert (ws.root / rel).read_bytes() != before

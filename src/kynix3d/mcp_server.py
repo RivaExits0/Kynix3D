@@ -935,6 +935,206 @@ def print_report(ws: AgentWorkspace, path: str, *,
 
 
 # --------------------------------------------------------------------------
+# agent query / layout tools
+# --------------------------------------------------------------------------
+
+def _part_snapshot(scene: Scene, name: str) -> dict:
+    pd = scene.parts[name]
+    return {"primitive": pd.primitive, "params": pd.params, "color": pd.color}
+
+
+def diff_scenes(ws: AgentWorkspace, path: str, other_path: str) -> dict:
+    """Structured diff between two scene.json files (parts added/removed/changed)."""
+    try:
+        scene_a, _a, rel_a, _ea, _ra = _load_scene(ws, path)
+        scene_b, _b, rel_b, _eb, _rb = _load_scene(ws, other_path)
+        names_a, names_b = set(scene_a.parts), set(scene_b.parts)
+        changed = []
+        for name in sorted(names_a & names_b):
+            pa, pb = _part_snapshot(scene_a, name), _part_snapshot(scene_b, name)
+            fields = {}
+            for field in ("primitive", "color"):
+                if pa[field] != pb[field]:
+                    fields[field] = [pa[field], pb[field]]
+            keys = set(pa["params"]) | set(pb["params"])
+            param_diff = {
+                k: [pa["params"].get(k), pb["params"].get(k)]
+                for k in sorted(keys)
+                if pa["params"].get(k) != pb["params"].get(k)
+            }
+            if param_diff:
+                fields["params"] = param_diff
+            if fields:
+                changed.append({"name": name, "fields": fields})
+        return _ok(
+            a={"path": rel_a, "revision": scene_a.revision,
+               "operations": len(scene_a.operations)},
+            b={"path": rel_b, "revision": scene_b.revision,
+               "operations": len(scene_b.operations)},
+            added=sorted(names_b - names_a),
+            removed=sorted(names_a - names_b),
+            changed=changed,
+        )
+    except Exception as exc:
+        return _from_exception(exc)
+
+
+def preview_sheet(ws: AgentWorkspace, cache: RenderCache, path: str, *,
+                  output: str | None = None, frame: int | None = None,
+                  width: int = 1500, height: int = 1100,
+                  tolerance: float = 0.1) -> dict:
+    """3x3 contact sheet in one call (the agent's multi-angle eyes)."""
+    try:
+        from .render import contact_sheet
+
+        scene, _abs, rel, _etag, raw = _load_scene(ws, path)
+        stem = _sanitize_stem(scene.name)
+        out_rel = output or f"previews/{stem}-sheet.png"
+        out_abs = ws.resolve(out_rel)
+        if out_abs.suffix.lower() != ".png":
+            raise AgentWorkspaceError(
+                "invalid_output", f"sheet output must be a .png file, got {out_rel!r}")
+        params = {"kind": "sheet", "width": int(width), "height": int(height),
+                  "tolerance": float(tolerance), "frame": frame,
+                  "scene_revision": scene.revision}
+        key = cache.key_for(raw, params)
+        cached = cache.get(key)
+        if cached is not None:
+            out_abs.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(cached, out_abs)
+            was_cached = True
+        else:
+            if frame is not None:
+                from .animation import animated_model
+
+                model = animated_model(scene, int(frame))
+            else:
+                model = scene.build_model()
+            contact_sheet(model, out_abs, size=(int(width), int(height)),
+                          tolerance=float(tolerance))
+            cache.put(key, out_abs)
+            was_cached = False
+        nonwhite = _png_nonwhite_pixels(out_abs)
+        if nonwhite == 0:
+            return _err("blank_render", "contact sheet is blank")
+        info = _file_info(ws, out_abs)
+        return _ok(scene_path=rel, cached=was_cached, frame=frame,
+                   nonwhite_pixels=nonwhite, cache_key=key, **info)
+    except Exception as exc:
+        return _from_exception(exc)
+
+
+def part_at_point(ws: AgentWorkspace, path: str, point: list, *,
+                  tolerance: float = 0.1) -> dict:
+    """Which part contains (x, y, z)? Plus the nearest part by bbox distance."""
+    try:
+        if len(point) != 3:
+            raise KynixError(f"'point' must be [x, y, z], got {point!r}")
+        pt = [float(v) for v in point]
+        scene, _abs, rel, _etag, _raw = _load_scene(ws, path)
+        model = scene.build_model()
+        meshes = model.to_meshes(float(tolerance))
+        inside, approx_inside = [], []
+        nearest = None
+        for name, shape in [(p.name, p.shape) for p in model]:
+            lo, hi = shape.bbox
+            in_bbox = all(lo[k] - 1e-9 <= pt[k] <= hi[k] + 1e-9 for k in range(3))
+            gap = float(sum(max(lo[k] - pt[k], pt[k] - hi[k], 0.0) ** 2
+                            for k in range(3)) ** 0.5)
+            if nearest is None or gap < nearest["bbox_distance_mm"]:
+                nearest = {"name": name, "bbox_distance_mm": round(gap, 4)}
+            if not in_bbox:
+                continue
+            approx_inside.append(name)
+            mesh = meshes[name]
+            try:
+                hit = bool(mesh.contains_points([pt])[0])
+            except Exception:
+                hit = in_bbox  # no ray engine: bbox containment only (approx)
+            if hit:
+                inside.append(name)
+        return _ok(
+            path=rel, point=pt,
+            inside_parts=inside,
+            bbox_parts=approx_inside,
+            exact=bool(inside) or not approx_inside,
+            nearest=nearest,
+        )
+    except Exception as exc:
+        return _from_exception(exc)
+
+
+def arrange_on_bed(ws: AgentWorkspace, path: str, *,
+                   bed_x_mm: float = 220.0, bed_y_mm: float = 220.0,
+                   gap_mm: float = 2.0, apply: bool = False) -> dict:
+    """Shelf-pack part footprints onto a print bed (top view, XY).
+
+    Dry-run by default: returns the placement plan. With ``apply=True`` the
+    moves are recorded as scene operations (trial-built, then saved).
+    """
+    try:
+        scene, sabs, rel, _etag, _raw = _load_scene(ws, path)
+        shapes = scene.build_shapes()
+        items = []
+        for name in scene.part_names():
+            lo, hi = shapes[name].bbox
+            w, d = float(hi[0] - lo[0]), float(hi[1] - lo[1])
+            if w > bed_x_mm or d > bed_y_mm:
+                raise KynixError(
+                    f"part {name!r} footprint {w:.1f}x{d:.1f} mm exceeds "
+                    f"the {bed_x_mm}x{bed_y_mm} mm bed even alone")
+            items.append({"name": name, "lo": lo, "hi": hi, "w": w, "d": d})
+        items.sort(key=lambda it: -(it["w"] * it["d"]))
+        placements = []
+        x = y = row_depth = 0.0
+        used_x = used_y = 0.0
+        for it in items:
+            if x + it["w"] > bed_x_mm:
+                x = 0.0
+                y += row_depth + gap_mm
+                row_depth = 0.0
+            if y + it["d"] > bed_y_mm:
+                raise KynixError(
+                    f"parts do not fit on a {bed_x_mm}x{bed_y_mm} mm bed "
+                    f"(ran out of y at part {it['name']!r}); split the "
+                    "project (per-part export) or use a larger bed")
+            target_min = [x, y, float(it["lo"][2])]
+            delta = [round(target_min[0] - float(it["lo"][0]), 4),
+                     round(target_min[1] - float(it["lo"][1]), 4), 0.0]
+            placements.append({
+                "name": it["name"],
+                "size_xy_mm": [round(it["w"], 4), round(it["d"], 4)],
+                "from_min_xy": _round3(it["lo"][:2]),
+                "to_min_xy": _round3(target_min[:2]),
+                "move_by": delta,
+            })
+            x += it["w"] + gap_mm
+            row_depth = max(row_depth, it["d"])
+            used_x = max(used_x, target_min[0] + it["w"])
+            used_y = max(used_y, target_min[1] + it["d"])
+        result: dict[str, Any] = {
+            "path": rel, "placements": placements, "applied": False,
+            "bed_mm": [float(bed_x_mm), float(bed_y_mm)],
+            "used_mm": [round(used_x, 4), round(used_y, 4)],
+        }
+        if apply:
+            for pl in placements:
+                if pl["move_by"][:2] == [0.0, 0.0]:
+                    continue
+                scene.operations.append({
+                    "op": "move", "name": pl["name"],
+                    "by": [pl["move_by"][0], pl["move_by"][1], 0.0]})
+            scene.history_index = len(scene.operations)
+            scene.build_shapes()  # trial build before saving
+            scene.save(sabs)
+            result["applied"] = True
+            result["scene_revision"] = scene.revision
+        return _ok(**result)
+    except Exception as exc:
+        return _from_exception(exc)
+
+
+# --------------------------------------------------------------------------
 # MCP server adapter (optional dependency, imported lazily)
 # --------------------------------------------------------------------------
 
@@ -1178,6 +1378,34 @@ def create_server(workspace_root: str | Path | None = None, *,
         """Clearance between two parts (intersection + bbox gap + approx distance)."""
         return part_distance(ws, path, a, b, tolerance=tolerance)
 
+    @server.tool(name="kynix_diff", annotations=_READ_ONLY)
+    def kynix_diff(path: str, other_path: str) -> dict[str, Any]:
+        """Structured diff between two scene.json files (added/removed/changed parts)."""
+        return diff_scenes(ws, path, other_path)
+
+    @server.tool(name="kynix_preview_sheet", annotations=_IDEMPOTENT_WRITE)
+    def kynix_preview_sheet(path: str, output: str | None = None,
+                            frame: int | None = None,
+                            width: int = 1500, height: int = 1100,
+                            tolerance: float = 0.1) -> dict[str, Any]:
+        """3x3 contact sheet preview (cached like kynix_preview)."""
+        return preview_sheet(ws, cache, path, output=output, frame=frame,
+                             width=width, height=height, tolerance=tolerance)
+
+    @server.tool(name="kynix_part_at_point", annotations=_READ_ONLY)
+    def kynix_part_at_point(path: str, point: list,
+                            tolerance: float = 0.1) -> dict[str, Any]:
+        """Which part contains (x, y, z)? Plus nearest part by bbox distance."""
+        return part_at_point(ws, path, point, tolerance=tolerance)
+
+    @server.tool(name="kynix_arrange_on_bed", annotations=_WRITE)
+    def kynix_arrange_on_bed(path: str, bed_x_mm: float = 220.0,
+                             bed_y_mm: float = 220.0, gap_mm: float = 2.0,
+                             apply: bool = False) -> dict[str, Any]:
+        """Shelf-pack parts onto a print bed (dry-run unless apply=true)."""
+        return arrange_on_bed(ws, path, bed_x_mm=bed_x_mm, bed_y_mm=bed_y_mm,
+                              gap_mm=gap_mm, apply=apply)
+
     @server.tool(name="kynix_clear_cache", annotations=_IDEMPOTENT_WRITE)
     def kynix_clear_cache() -> dict[str, Any]:
         """Clear the dependency-aware render cache."""
@@ -1215,6 +1443,10 @@ __all__ = [
     "CACHE_DIRNAME",
     "RenderCache",
     "add_part",
+    "arrange_on_bed",
+    "diff_scenes",
+    "part_at_point",
+    "preview_sheet",
     "boolean_parts",
     "check_scene",
     "clear_cache",
