@@ -7,7 +7,7 @@ should be treated as not yet implemented.
 
 The create -> inspect -> validate -> export loop:
 
-- [x] Create: `doichi3d new` scaffolds a `model.py` project; models are
+- [x] Create: `kynix3d model new` scaffolds a `model.py` project; models are
       Python `build()` functions (units: mm) made of primitives combined
       with booleans
 - [x] Backends: `build123d` (OpenCascade, exact CAD) and `mesh`

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .errors import DoichiError
+from .errors import KynixError
 from .model import Model
 
 _SUFFIX_TO_FORMAT = {
@@ -26,7 +26,7 @@ def _resolve_format(output: Path, fmt: str | None) -> str:
     suffix = output.suffix.lower()
     if fmt is None:
         if suffix not in _SUFFIX_TO_FORMAT:
-            raise DoichiError(
+            raise KynixError(
                 f"cannot infer format from extension {suffix or '(none)'!r}; "
                 f"use one of {list(_FORMATS)} (e.g. -o model.stl --format stl)"
             )
@@ -35,9 +35,9 @@ def _resolve_format(output: Path, fmt: str | None) -> str:
     if fmt == "stp":
         fmt = "step"
     if fmt not in _FORMATS:
-        raise DoichiError(f"unknown format {fmt!r}; use one of {list(_FORMATS)}")
+        raise KynixError(f"unknown format {fmt!r}; use one of {list(_FORMATS)}")
     if suffix in _SUFFIX_TO_FORMAT and _SUFFIX_TO_FORMAT[suffix] != fmt:
-        raise DoichiError(
+        raise KynixError(
             f"output extension {suffix} does not match --format {fmt}; "
             "rename the output or drop --format"
         )
@@ -53,22 +53,22 @@ def export_model(model: Model, output: str | Path, fmt: str | None = None, *,
                  tolerance: float = 0.1) -> list[Path]:
     """Export ``model``; returns the written file paths."""
     if len(model) == 0:
-        raise DoichiError("model has no parts to export")
+        raise KynixError("model has no parts to export")
     if fused and per_part:
-        raise DoichiError("--fused and --per-part cannot be combined")
+        raise KynixError("--fused and --per-part cannot be combined")
     out = Path(output)
     fmt = _resolve_format(out if not per_part else Path("part.stl"), fmt)
 
     if fmt == "step" and not model.backend.supports_step:
-        raise DoichiError(
+        raise KynixError(
             "STEP export needs the build123d (OpenCascade) backend. "
-            "Install it with pip install 'doichi3d[cad]', then export again "
+            "Install it with pip install 'kynix3d[cad]', then export again "
             "-- or use STL/GLB/OBJ with the mesh backend."
         )
 
     if per_part:
         if out.exists() and out.is_file():
-            raise DoichiError(f"--per-part output {out} is a file, not a directory")
+            raise KynixError(f"--per-part output {out} is a file, not a directory")
         out.mkdir(parents=True, exist_ok=True)
         written: list[Path] = []
         for name, part in model.items():

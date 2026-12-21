@@ -3,13 +3,13 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "doichi3d"
-version = "0.1.0"
+name = "kynix3d"
+version = "0.2.0"
 description = "Lightweight headless 3D modeling toolkit for AI coding agents and humans"
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
-authors = [{ name = "Doichi3D contributors" }]
+authors = [{ name = "Kynix3D contributors" }]
 keywords = ["cad", "3d-printing", "cli", "agents", "build123d", "trimesh", "stl", "step"]
 classifiers = [
     "License :: OSI Approved :: MIT License",
@@ -37,11 +37,15 @@ dependencies = [
 
 [project.optional-dependencies]
 cad = ["build123d>=0.6"]
+# MCP support lives in the [mcp] extra and is imported lazily: core Kynix3D
+# (import kynix3d, the CLI) works without the mcp package installed.
+mcp = ["mcp>=1.0"]
 test = ["pytest>=8.0"]
 
 [project.scripts]
-doichi3d = "doichi3d.cli:main"
-doichi = "doichi3d.cli:main"
+kynix3d = "kynix3d.cli:main"
+kynix = "kynix3d.cli:main"
+kynix3d-mcp = "kynix3d.mcp_server:main"
 
 [project.urls]
 Homepage = "https://github.com/RivaExits0/Doichi3D"

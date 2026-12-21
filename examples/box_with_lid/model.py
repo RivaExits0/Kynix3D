@@ -4,7 +4,7 @@ Units: mm. Body is 60 x 40 x 25 with 3 mm walls; the lid overhangs the
 body by 1 mm on each side and rests on the top face.
 """
 
-from doichi3d import Model, box, cylinder
+from kynix3d import Model, box, cylinder
 
 
 def build() -> Model:

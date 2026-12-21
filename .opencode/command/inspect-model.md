@@ -1,5 +1,5 @@
 ---
-description: "Mevcut Doichi3D modeli için contact sheet + parça bazlı renderlar (--only/--highlight/--clip) alıp görsel inceleme raporu üretir"
+description: "Mevcut Kynix3D modeli için contact sheet + parça bazlı renderlar (--only/--highlight/--clip) alıp görsel inceleme raporu üretir"
 agent: build
 ---
 
@@ -10,18 +10,18 @@ Model yolu (örn. `model.py` veya `examples/box_with_lid/model.py`) ve varsa oda
 ## 1) Sayısal envanter
 
 ```sh
-doichi3d info <model.py> --json
+kynix3d model info <model.py> --json
 ```
 
 - `parts[]` içinden her parçanın `name`, `size_mm`, `volume_mm3`, `faces`, `watertight` değerlerini ve genel `size_mm`/`volume_mm3` özetini al.
-- Ortam hatası alırsan `doichi3d doctor` çalıştır.
-- Not: `info`, validate değildir (sorun listesi vermez); watertight hükmünü buradaki alandan oku, kesin doğrulama için istersen `doichi3d validate <model.py> --strict --json` da koşabilirsin ama odağın görsel inceleme.
+- Ortam hatası alırsan `kynix3d model doctor` çalıştır.
+- Not: `info`, validate değildir (sorun listesi vermez); watertight hükmünü buradaki alandan oku, kesin doğrulama için istersen `kynix3d model validate <model.py> --strict --json` da koşabilirsin ama odağın görsel inceleme.
 
 ## 2) Contact sheet al ve incele
 
 ```sh
-doichi3d views <model.py> -o sheet.png
-doichi3d render <model.py> -o preview.png
+kynix3d model views <model.py> -o sheet.png
+kynix3d model render <model.py> -o preview.png
 ```
 
 - `views`: `-o` zorunludur, `--size` varsayılanı `1500x1100`. 3x3 sheet: iso/front/top/right/back/left + wireframe + `clip z<=orta` kesiti + bbox'lu iso.
@@ -34,17 +34,17 @@ Odak parçalar ve şüpheli bölgeler için (parça adları envanterden):
 
 ```sh
 # Tek parça
-doichi3d render <model.py> -o body_only.png --only body
+kynix3d model render <model.py> -o body_only.png --only body
 # Birden çok parça (tekrarlanabilir veya virgüllü)
-doichi3d render <model.py> -o lid_knob.png --only lid --only knob
-doichi3d render <model.py> -o lid_knob.png --only lid,knob
+kynix3d model render <model.py> -o lid_knob.png --only lid --only knob
+kynix3d model render <model.py> -o lid_knob.png --only lid,knob
 # Bir parçayı gizleyip altındakini görmek
-doichi3d render <model.py> -o no_lid.png --hide lid
+kynix3d model render <model.py> -o no_lid.png --hide lid
 # Vurgulama (renk # içeriyorsa tırnakla)
-doichi3d render <model.py> -o highlighted.png --highlight lid
-doichi3d render <model.py> -o highlighted.png --highlight 'lid:#E45756'
+kynix3d model render <model.py> -o highlighted.png --highlight lid
+kynix3d model render <model.py> -o highlighted.png --highlight 'lid:#E45756'
 # Yakın plan: --focus ile --zoom veya --distance (ikisi birlikte verilmez)
-doichi3d render <model.py> -o lid_close.png --focus lid --zoom 2
+kynix3d model render <model.py> -o lid_close.png --focus lid --zoom 2
 ```
 
 - `--only/--hide/--highlight` bayrakları `views` komutunda da geçerlidir; `--clip`, `--focus`, `--zoom`, `--view` yalnızca `render`'dadır. Bilinmeyen parça adı hata verir — envantere dön.
@@ -53,11 +53,11 @@ doichi3d render <model.py> -o lid_close.png --focus lid --zoom 2
 ## 4) Özel açılar ve kesitler
 
 ```sh
-doichi3d render <model.py> -o front.png --view front --bbox
-doichi3d render <model.py> -o angle.png --az 45 --el 20 --size 1200x900
-doichi3d render <model.py> -o wire.png --wireframe
-doichi3d render <model.py> -o section.png --clip z<12
-doichi3d render <model.py> -o section_x.png --clip x>=0
+kynix3d model render <model.py> -o front.png --view front --bbox
+kynix3d model render <model.py> -o angle.png --az 45 --el 20 --size 1200x900
+kynix3d model render <model.py> -o wire.png --wireframe
+kynix3d model render <model.py> -o section.png --clip z<12
+kynix3d model render <model.py> -o section_x.png --clip x>=0
 ```
 
 - `--clip` sözdizimi: `--clip z<12`, `--clip x>=0` gibi; koordinatlar merkezli model uzayındandır (parça merkezleri `at=` ile verilmişti). İç boşluk, duvar kalınlığı ve iç içe geçmeleri kesitle kontrol et.

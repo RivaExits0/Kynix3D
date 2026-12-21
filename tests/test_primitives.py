@@ -5,7 +5,7 @@ import math
 
 import pytest
 
-from doichi3d import DoichiError, box, cone, cylinder, extrude_polygon, sphere, torus
+from kynix3d import KynixError, box, cone, cylinder, extrude_polygon, sphere, torus
 
 
 def close(actual, expected, rel=0.03):
@@ -70,16 +70,16 @@ def test_mesh_extrude_polygon():
 
 
 def test_mesh_fillet_gives_actionable_error():
-    with pytest.raises(DoichiError, match="fillet is not available in the mesh backend"):
+    with pytest.raises(KynixError, match="fillet is not available in the mesh backend"):
         box(10, 10, 10, backend="mesh").fillet(1)
 
 
 def test_bad_inputs():
-    with pytest.raises(DoichiError, match="dimensions"):
+    with pytest.raises(KynixError, match="dimensions"):
         box(0, 10, 10)
-    with pytest.raises(DoichiError, match="unknown axis"):
+    with pytest.raises(KynixError, match="unknown axis"):
         cylinder(5, 10, axis="W")
-    with pytest.raises(DoichiError, match="at least 3 points"):
+    with pytest.raises(KynixError, match="at least 3 points"):
         extrude_polygon([(0, 0), (1, 1)], 5, backend="mesh")
 
 
@@ -93,7 +93,7 @@ except ImportError:
     HAS_CAD = False
 
 requires_cad = pytest.mark.skipif(
-    not HAS_CAD, reason="build123d not installed (pip install 'doichi3d[cad]')"
+    not HAS_CAD, reason="build123d not installed (pip install 'kynix3d[cad]')"
 )
 
 
@@ -145,5 +145,5 @@ def test_cad_transforms():
 
 @requires_cad
 def test_mixed_backend_shapes_cannot_combine():
-    with pytest.raises(DoichiError, match="recreate both with the same backend"):
+    with pytest.raises(KynixError, match="recreate both with the same backend"):
         box(10, 10, 10, backend="mesh").union(box(10, 10, 10, backend="build123d"))

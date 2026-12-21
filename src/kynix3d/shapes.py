@@ -12,7 +12,7 @@ import math
 from typing import Any
 
 from .backends import get_backend
-from .errors import DoichiError
+from .errors import KynixError
 
 Vec3 = tuple[float, float, float]
 
@@ -23,14 +23,14 @@ def _axis_vector(axis: str | Vec3) -> Vec3:
     if isinstance(axis, str):
         key = axis.lower()
         if key not in _AXES:
-            raise DoichiError(f"unknown axis {axis!r}: use 'X', 'Y', 'Z' or a 3-tuple")
+            raise KynixError(f"unknown axis {axis!r}: use 'X', 'Y', 'Z' or a 3-tuple")
         return _AXES[key]
     vec = tuple(float(c) for c in axis)
     if len(vec) != 3:
-        raise DoichiError(f"axis must have 3 components, got {axis!r}")
+        raise KynixError(f"axis must have 3 components, got {axis!r}")
     length = math.sqrt(sum(c * c for c in vec))
     if length == 0:
-        raise DoichiError("axis must not be the zero vector")
+        raise KynixError("axis must not be the zero vector")
     return (vec[0] / length, vec[1] / length, vec[2] / length)  # type: ignore[return-value]
 
 
@@ -38,7 +38,7 @@ class Shape:
     """A solid from one backend, with cabinet-style operators.
 
     ``a + b`` union, ``a - b`` cut, ``a & b`` intersect. Raises
-    :class:`DoichiError` if the two shapes come from different backends.
+    :class:`KynixError` if the two shapes come from different backends.
     """
 
     def __init__(self, obj: Any, backend: Any):
@@ -61,7 +61,7 @@ class Shape:
         """Move by ``offset`` (mm). Returns a new shape."""
         vec = tuple(float(c) for c in offset)
         if len(vec) != 3:
-            raise DoichiError(f"translate offset must have 3 components, got {offset!r}")
+            raise KynixError(f"translate offset must have 3 components, got {offset!r}")
         return Shape(self.backend.translate(self._obj, vec), self.backend)  # type: ignore[arg-type]
 
     def rotate(self, axis: str | Vec3, angle_deg: float) -> "Shape":
@@ -80,17 +80,17 @@ class Shape:
     def scale(self, factor: float) -> "Shape":
         """Uniform scale about the origin. Returns a new shape."""
         if factor <= 0:
-            raise DoichiError(f"scale factor must be > 0, got {factor}")
+            raise KynixError(f"scale factor must be > 0, got {factor}")
         return Shape(self.backend.scale(self._obj, float(factor)), self.backend)
 
     # -- booleans -----------------------------------------------------------
     def _check(self, other: "Shape") -> None:
         if not isinstance(other, Shape):
-            raise DoichiError(f"expected a Shape, got {type(other).__name__}")
+            raise KynixError(f"expected a Shape, got {type(other).__name__}")
         if other.backend.name != self.backend.name:
-            raise DoichiError(
+            raise KynixError(
                 f"cannot combine {self.backend.name} and {other.backend.name} shapes; "
-                "recreate both with the same backend (DOICHI3D_BACKEND=...)"
+                "recreate both with the same backend (KYNIX3D_BACKEND=...)"
             )
 
     def union(self, other: "Shape") -> "Shape":
@@ -150,7 +150,7 @@ class Shape:
 
         verts, faces = self.tessellate(tolerance)
         if len(faces) == 0:
-            raise DoichiError("shape tessellated to zero faces; is it a valid solid?")
+            raise KynixError("shape tessellated to zero faces; is it a valid solid?")
         mesh = trimesh.Trimesh(vertices=np.array(verts, dtype=float, copy=True),
                                faces=np.array(faces, copy=True), process=False)
         try:
@@ -215,7 +215,7 @@ def box(length: float, width: float, height: float, *,
         at: Vec3 | None = None, backend: str | None = None) -> Shape:
     """Axis-aligned box of ``length`` x ``width`` x ``height`` mm, centered."""
     if min(length, width, height) <= 0:
-        raise DoichiError("box dimensions must all be > 0")
+        raise KynixError("box dimensions must all be > 0")
     be = get_backend(backend)
     shape = Shape(be.box((float(length), float(width), float(height))), be)
     return _finish(shape, at, None)
@@ -226,7 +226,7 @@ def cylinder(radius: float, height: float, *,
              segments: int = 64, backend: str | None = None) -> Shape:
     """Solid cylinder along +Z by default (mesh backend honors ``segments``)."""
     if radius <= 0 or height <= 0:
-        raise DoichiError("cylinder radius and height must be > 0")
+        raise KynixError("cylinder radius and height must be > 0")
     be = get_backend(backend)
     shape = Shape(be.cylinder(float(radius), float(height), int(segments)), be)
     return _finish(shape, at, axis)
@@ -236,7 +236,7 @@ def sphere(radius: float, *, at: Vec3 | None = None,
            backend: str | None = None) -> Shape:
     """Solid sphere centered at the origin (or ``at``)."""
     if radius <= 0:
-        raise DoichiError("sphere radius must be > 0")
+        raise KynixError("sphere radius must be > 0")
     be = get_backend(backend)
     shape = Shape(be.sphere(float(radius)), be)
     return _finish(shape, at, None)
@@ -247,9 +247,9 @@ def cone(radius_bottom: float, radius_top: float, height: float, *,
          segments: int = 64, backend: str | None = None) -> Shape:
     """Cone/frustum along +Z: ``radius_top=0`` is a pointed cone."""
     if radius_bottom < 0 or radius_top < 0 or height <= 0:
-        raise DoichiError("cone radii must be >= 0 and height > 0")
+        raise KynixError("cone radii must be >= 0 and height > 0")
     if radius_bottom == 0 and radius_top == 0:
-        raise DoichiError("cone needs at least one radius > 0")
+        raise KynixError("cone needs at least one radius > 0")
     be = get_backend(backend)
     shape = Shape(be.cone(float(radius_bottom), float(radius_top),
                           float(height), int(segments)), be)
@@ -260,7 +260,7 @@ def torus(major_radius: float, minor_radius: float, *,
           at: Vec3 | None = None, backend: str | None = None) -> Shape:
     """Torus ring in the XY plane (axis +Z)."""
     if major_radius <= 0 or minor_radius <= 0:
-        raise DoichiError("torus radii must be > 0")
+        raise KynixError("torus radii must be > 0")
     be = get_backend(backend)
     shape = Shape(be.torus(float(major_radius), float(minor_radius)), be)
     return _finish(shape, at, None)
@@ -270,7 +270,7 @@ def extrude_polygon(points: list[tuple[float, float]], height: float, *,
                     at: Vec3 | None = None, backend: str | None = None) -> Shape:
     """Extrude a 2D polygon (XY) upward by ``height`` mm (z: 0..height, before ``at``)."""
     if height <= 0:
-        raise DoichiError("extrude_polygon height must be > 0")
+        raise KynixError("extrude_polygon height must be > 0")
     pts = [(float(x), float(y)) for x, y in points]
     be = get_backend(backend)
     shape = Shape(be.extrude_polygon(pts, float(height)), be)

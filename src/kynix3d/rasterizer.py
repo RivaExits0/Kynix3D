@@ -27,10 +27,13 @@ class Light:
     color: tuple[float, float, float] = (1.0, 1.0, 1.0)
 
 
-# Default lighting: key + fill + ambient.
+# Default lighting: key + fill + ambient. Directions are in *camera* space
+# (the space _shade() is called with): the camera sits at +Z looking toward
+# -Z, so a light near the camera has a positive Z component. (The previous
+# negative-Z lights made every visible face render at ambient-only darkness.)
 DEFAULT_LIGHTS = [
-    Light(direction=(0.5, 0.5, -1.0), intensity=0.7),   # key light
-    Light(direction=(-0.5, -0.5, -0.5), intensity=0.3),  # fill light
+    Light(direction=(-0.45, 0.65, 0.75), intensity=0.75),  # key: upper-left of camera
+    Light(direction=(0.65, -0.15, 0.55), intensity=0.3),   # fill: right of camera
 ]
 AMBIENT = 0.25
 
@@ -130,7 +133,14 @@ def _edge_mask(vertices: np.ndarray,
 
     for (a, b), face_list in edges.items():
         if len(face_list) < 2:
-            continue  # silhouette edge - always draw
+            # Silhouette/boundary edge: mark it so the caller outlines it.
+            for fi in face_list:
+                face = faces[fi]
+                for ei in range(3):
+                    if {int(face[ei]), int(face[(ei + 1) % 3])} == {int(a), int(b)}:
+                        edge_flags[fi, ei] = True
+                        break
+            continue
         n0 = face_norms[face_list[0]]
         n1 = face_norms[face_list[1]]
         if np.dot(n0, n1) < cos_thresh:
@@ -175,15 +185,23 @@ def _rasterize_triangles(screen_verts: np.ndarray,
                          edge_flags: np.ndarray | None,
                          wireframe: bool = False,
                          outline_color: tuple[float, float, float] = (0.05, 0.05, 0.05),
-                         outline_width: int = 1) -> np.ndarray:
-    """Rasterize all triangles with a z-buffer. Returns HxWx3 RGB array."""
-    image = np.zeros((height, width, 3), dtype=float)
-    zbuffer = np.full((height, width), np.inf, dtype=float)
+                         outline_width: int = 1,
+                         image: np.ndarray | None = None,
+                         zbuffer: np.ndarray | None = None,
+                         background: tuple[float, float, float] = (1.0, 1.0, 1.0)) -> np.ndarray:
+    """Rasterize all triangles with a z-buffer. Returns HxWx3 RGB array.
 
-    # Shade per vertex (smooth normals) then interpolate.
+    When ``image``/``zbuffer`` are given, triangles are drawn into those
+    buffers in place (so several meshes accumulate into one frame);
+    otherwise fresh buffers filled with ``background`` are created.
+    """
+    if image is None:
+        image = np.full((height, width, 3), background, dtype=float)
+    if zbuffer is None:
+        zbuffer = np.full((height, width), np.inf, dtype=float)
+
+    # Shade per vertex (smooth normals) then interpolate per pixel.
     shaded_vertices = _shade(vertex_normals, lights, ambient, view_dir)
-    # face_colors: per-face base color (tint)
-    shaded_vertices = shaded_vertices * face_colors.mean(axis=1)[:, None] if False else shaded_vertices
 
     for fi in range(len(faces)):
         f = faces[fi]
@@ -207,30 +225,21 @@ def _rasterize_triangles(screen_verts: np.ndarray,
         px = xx.ravel()
         py = yy.ravel()
 
-        # Barycentric coordinates
+        # Barycentric coordinates: solve p = v0 + u*(v1-v0) + v*(v2-v0)
+        # with Cramer's rule. det(a, b) = a.x*b.y - a.y*b.x, denom = det(e0, e1):
+        #   u = det(p-v0, e1) / denom,  v = det(e0, p-v0) / denom,  w = 1-u-v
+        # Weights: w -> vertex 0, u -> vertex 1, v -> vertex 2.
         v0, v1, v2 = tri[0], tri[1], tri[2]
-        d00 = np.dot(v1 - v0, v1 - v0)
-        d01 = np.dot(v1 - v0, v2 - v0)
-        d11 = np.dot(v2 - v0, v2 - v0)
-        det = d00 * d11 - d01 * d01
-        if abs(det) < 1e-12:
+        e0 = v1[:2] - v0[:2]
+        e1 = v2[:2] - v0[:2]
+        denom = e0[0] * e1[1] - e0[1] * e1[0]
+        if abs(denom) < 1e-12:
             continue
 
         p = np.column_stack([px, py])
         d20 = p - v0[:2]
-        d21 = p - v1[:2]
-        # Solve for barycentric
-        inv_det = 1.0 / det
-        # We need to solve: p = v0 + u*(v1-v0) + v*(v2-v0)
-        # Using Cramer's rule in 2D
-        e0 = v1[:2] - v0[:2]
-        e1 = v2[:2] - v0[:2]
-        # denom = e0.x * e1.y - e0.y * e1.x
-        denom = e0[0] * e1[1] - e0[1] * e1[0]
-        if abs(denom) < 1e-12:
-            continue
-        v = (d20[:, 0] * e1[1] - d20[:, 1] * e1[0]) / denom
-        u = (e0[0] * d21[:, 1] - e0[1] * d21[:, 0]) / denom
+        u = (d20[:, 0] * e1[1] - d20[:, 1] * e1[0]) / denom
+        v = (e0[0] * d20[:, 1] - e0[1] * d20[:, 0]) / denom
         w = 1.0 - u - v
 
         inside = (u >= -1e-4) & (v >= -1e-4) & (w >= -1e-4) & (u <= 1 + 1e-4) & (v <= 1 + 1e-4) & (w <= 1 + 1e-4)
@@ -242,8 +251,8 @@ def _rasterize_triangles(screen_verts: np.ndarray,
         v_in = v[inside]
         w_in = w[inside]
 
-        # Interpolate depth
-        z = u_in * v0[2] + v_in * v1[2] + w_in * v2[2]
+        # Interpolate depth (w: vertex0, u: vertex1, v: vertex2)
+        z = w_in * v0[2] + u_in * v1[2] + v_in * v2[2]
         px_in = px[inside].astype(int)
         py_in = py[inside].astype(int)
 
@@ -256,12 +265,11 @@ def _rasterize_triangles(screen_verts: np.ndarray,
         # Update z-buffer
         zbuffer[py_in[closer], px_in[closer]] = z[closer]
 
-        # Interpolate shaded color
-        # Per-vertex shaded colors for this triangle
+        # Interpolate shaded color (w: vertex0, u: vertex1, v: vertex2)
         tri_shade = shaded_vertices[f]  # 3x3
-        interp = (u_in[:, None] * tri_shade[0] +
-                  v_in[:, None] * tri_shade[1] +
-                  w_in[:, None] * tri_shade[2])
+        interp = (w_in[:, None] * tri_shade[0] +
+                  u_in[:, None] * tri_shade[1] +
+                  v_in[:, None] * tri_shade[2])
 
         # Apply face color tint
         face_tint = face_colors[fi] if face_colors.ndim == 2 else face_colors
@@ -277,20 +285,26 @@ def _rasterize_triangles(screen_verts: np.ndarray,
             ef = edge_flags[fi]
             edge_segments = [(0, 1), (1, 2), (2, 0)]
             for ei, (a, b) in enumerate(edge_segments):
-                if ef[ei] or True:  # silhouette edges handled separately
+                if ef[ei]:  # sharp or silhouette edge only (not every triangle edge)
                     va = tri[a]
                     vb = tri[b]
-                    # Draw line between va and vb
                     _draw_line(image, zbuffer, va[:2], vb[:2],
-                               outline_color, outline_width)
+                               outline_color, outline_width,
+                               depths=(float(va[2]), float(vb[2])))
 
     return image
 
 
 def _draw_line(image: np.ndarray, zbuffer: np.ndarray,
                p0: np.ndarray, p1: np.ndarray,
-               color: tuple[float, float, float], width: int) -> None:
-    """Draw a dark line (Bresenham-like, numpy-vectorised) into image."""
+               color: tuple[float, float, float], width: int,
+               depths: tuple[float, float] | None = None) -> None:
+    """Draw a dark line (Bresenham-like) into image.
+
+    When endpoint depths (NDC z, closer = smaller) are given, each pixel is
+    drawn only where it is at least as close as the z-buffer contents, so
+    edges of occluded parts never streak across visible faces.
+    """
     h, w = image.shape[:2]
     x0, y0 = int(round(p0[0])), int(round(p0[1]))
     x1, y1 = int(round(p1[0])), int(round(p1[1]))
@@ -312,13 +326,19 @@ def _draw_line(image: np.ndarray, zbuffer: np.ndarray,
         if e2 < dx:
             err += dx
             y += sy
-    for x, y in pts:
-        if 0 <= x < w and 0 <= y < h:
-            for dy2 in range(-width // 2, width // 2 + 1):
-                for dx2 in range(-width // 2, width // 2 + 1):
-                    nx, ny = x + dx2, y + dy2
-                    if 0 <= nx < w and 0 <= ny < h:
-                        image[ny, nx] = np.array(color)
+    n = max(1, len(pts) - 1)
+    for i, (x, y) in enumerate(pts):
+        if not (0 <= x < w and 0 <= y < h):
+            continue
+        if depths is not None:
+            z = depths[0] + (depths[1] - depths[0]) * (i / n)
+            if z > zbuffer[y, x] + 1e-6:
+                continue  # occluded by a closer surface
+        for dy2 in range(-width // 2, width // 2 + 1):
+            for dx2 in range(-width // 2, width // 2 + 1):
+                nx, ny = x + dx2, y + dy2
+                if 0 <= nx < w and 0 <= ny < h:
+                    image[ny, nx] = np.array(color)
 
 
 def render_scene(meshes: list[dict], width: int, height: int,
@@ -372,6 +392,11 @@ def render_scene(meshes: list[dict], width: int, height: int,
 
     view_dir = _normalize(np.asarray(camera_target) - np.asarray(camera_pos))
 
+    # Ground first: it has no depth buffer of its own, so drawing it after
+    # the meshes streaks grid lines across the model.
+    if show_ground:
+        _draw_ground(image, zbuffer, center, extent, view, mvp, rw, rh)
+
     for mesh in meshes:
         verts = mesh["vertices"]
         faces = mesh["faces"]
@@ -388,9 +413,15 @@ def render_scene(meshes: list[dict], width: int, height: int,
         face_norms_cam = (face_norms @ view_rot.T)
         face_norms_cam = face_norms_cam / np.linalg.norm(face_norms_cam, axis=1, keepdims=True)
 
-        # Back-face culling
-        view_dir_cam = np.array([0.0, 0.0, 1.0])  # in camera space, looking down +Z
-        front = np.dot(face_norms_cam, view_dir_cam) < 0
+        # Back-face culling. In camera space the camera sits at +Z looking
+        # toward -Z, so a visible face's outward normal points toward the
+        # camera: its Z component is positive.
+        view_dir_cam = np.array([0.0, 0.0, 1.0])
+        front = np.dot(face_norms_cam, view_dir_cam) > 0
+        if not front.any():
+            # Inverted-winding mesh (all normals point inward): fall back to
+            # drawing every face instead of rendering an empty frame.
+            front = np.ones(len(faces), dtype=bool)
         culled_faces = faces[front]
 
         if len(culled_faces) == 0:
@@ -412,16 +443,15 @@ def render_scene(meshes: list[dict], width: int, height: int,
         # Face colors (repeat per vertex)
         face_colors = np.tile(color, (len(culled_faces), 1))
 
-        # Rasterize
-        _rasterize_triangles(screen, proj[:, 2], face_colors,
-                             face_norms_cam[front], shaded,
-                             culled_faces, rw, rh, lights, AMBIENT,
-                             view_dir_cam, edge_flags,
-                             wireframe=wireframe)
-
-    # Ground plane
-    if show_ground:
-        _draw_ground(image, zbuffer, center, extent, view, mvp, rw, rh)
+        # Rasterize into the shared frame/z-buffer (result must be kept:
+        # discarding it was the empty-PNG bug).
+        image = _rasterize_triangles(screen, proj[:, 2], face_colors,
+                                     face_norms_cam[front], shaded,
+                                     culled_faces, rw, rh, lights, AMBIENT,
+                                     view_dir_cam, edge_flags,
+                                     wireframe=wireframe,
+                                     image=image, zbuffer=zbuffer,
+                                     background=background)
 
     # Axes indicator
     if show_axes:

@@ -1,4 +1,4 @@
-# Doichi3D kullanım senaryoları ve tarifler
+# Kynix3D kullanım senaryoları ve tarifler
 
 Komutlar repo kökünden çalıştırılır. Birimler **mm**'dir. Döngü her zaman
 aynıdır: `info` → `render`/`views` → **PNG'yi açıp bakmak** → `validate` →
@@ -14,9 +14,9 @@ Bitmiş örneği önce olduğu gibi inceleyin (`body`, `lid`, `knob`, `feet`;
 gövde 60x40x25, 3 mm duvar):
 
 ```sh
-doichi3d info examples/box_with_lid/model.py --json
-doichi3d views examples/box_with_lid/model.py -o box_sheet.png
-doichi3d validate examples/box_with_lid/model.py
+kynix3d model info examples/box_with_lid/model.py --json
+kynix3d model views examples/box_with_lid/model.py -o box_sheet.png
+kynix3d model validate examples/box_with_lid/model.py
 ```
 
 İsteğinizdeki ölçülere uyarlamak için yeni proje açıp, şablondaki sayıları
@@ -24,7 +24,7 @@ doichi3d validate examples/box_with_lid/model.py
 duvar için 40x20x10 gövdede oyuk 34x14 olur, kapak her kenardan 1 mm taşar:
 
 ```python
-from doichi3d import Model, box, cylinder
+from kynix3d import Model, box, cylinder
 
 def build() -> Model:
     m = Model("kutu40")
@@ -48,13 +48,13 @@ def build() -> Model:
 Adım adım komutlarla:
 
 ```sh
-doichi3d new kutu40
+kynix3d model new kutu40
 # kutu40/model.py içindeki build() gövdesini yukarıdakiyle değiştirin
-doichi3d info kutu40/model.py            # parça ölçüleri ve hacimler
-doichi3d render kutu40/model.py -o kutu40/preview.png --bbox
-doichi3d views kutu40/model.py -o kutu40/sheet.png
-doichi3d validate kutu40/model.py        # watertight vb.; FAIL ise düzeltin
-doichi3d export kutu40/model.py -o kutu40/kutu40.stl
+kynix3d model info kutu40/model.py            # parça ölçüleri ve hacimler
+kynix3d model render kutu40/model.py -o kutu40/preview.png --bbox
+kynix3d model views kutu40/model.py -o kutu40/sheet.png
+kynix3d model validate kutu40/model.py        # watertight vb.; FAIL ise düzeltin
+kynix3d model export kutu40/model.py -o kutu40/kutu40.stl
 ```
 
 `--bbox`, görüntüye sınırlayıcı kutuyu ve toplam `X x Y x Z mm` ölçüsünü
@@ -67,9 +67,9 @@ oradan doğrulayın.
 `pommel`; bıçak +X boyunca uzanır, tüm parçaların merkez çizgisi `z=11.2`.
 
 ```sh
-doichi3d views examples/sword_prop/model.py -o sword_sheet.png
-doichi3d validate examples/sword_prop/model.py
-doichi3d info examples/sword_prop/model.py --json
+kynix3d model views examples/sword_prop/model.py -o sword_sheet.png
+kynix3d model validate examples/sword_prop/model.py
+kynix3d model info examples/sword_prop/model.py --json
 ```
 
 Contact sheet 3x3'tür: `iso / front / top · right / back / left ·
@@ -91,9 +91,9 @@ Bu modelde topuz küresi sapa 0.5 mm gömülüdür; örtüşme topuz hacminin
 planla bakıp ya küreyi geri çekin ya da sapla birleştirin. Yakın planla teyit:
 
 ```sh
-doichi3d render examples/sword_prop/model.py -o sword_grip.png \
+kynix3d model render examples/sword_prop/model.py -o sword_grip.png \
   --only grip,pommel --focus pommel --zoom 2 --bbox
-doichi3d render examples/sword_prop/model.py -o sword_top.png \
+kynix3d model render examples/sword_prop/model.py -o sword_top.png \
   --only blade --view top --focus blade --distance 110
 ```
 
@@ -120,33 +120,33 @@ zoom, clip, wireframe ve bbox panelleri sheet'te zaten vardır.
 
 ```sh
 # Tek parça / birden çok parça
-doichi3d render examples/box_with_lid/model.py -o lid.png --only lid
-doichi3d render examples/box_with_lid/model.py -o ust.png --only lid,knob
+kynix3d model render examples/box_with_lid/model.py -o lid.png --only lid
+kynix3d model render examples/box_with_lid/model.py -o ust.png --only lid,knob
 
 # Parça gizleme (örn. ayakların altında kalanı görmek için)
-doichi3d render examples/box_with_lid/model.py -o nofeet.png --hide feet
+kynix3d model render examples/box_with_lid/model.py -o nofeet.png --hide feet
 
 # Vurgulama: belirtilen parça renkli, gerisi soluk/gri ve yarı saydam
-doichi3d render examples/sword_prop/model.py -o blade.png \
+kynix3d model render examples/sword_prop/model.py -o blade.png \
   --highlight 'blade:#ff0000'
-doichi3d render examples/sword_prop/model.py -o blade.png \
+kynix3d model render examples/sword_prop/model.py -o blade.png \
   --highlight 'blade:#ff0000' --highlight 'guard:#00aa00'
 
 # Odak + yakınlaştırma (birlikte kullanılamaz: --zoom ya da --distance)
-doichi3d render examples/sword_prop/model.py -o pommel.png \
+kynix3d model render examples/sword_prop/model.py -o pommel.png \
   --focus pommel --zoom 2
-doichi3d render examples/box_with_lid/model.py -o knob.png \
+kynix3d model render examples/box_with_lid/model.py -o knob.png \
   --focus knob --distance 20        # çerçeve aralığı 20 mm
 
 # Kesit önizleme (modeli değiştirmez; shell'de tırnak şart)
-doichi3d render examples/box_with_lid/model.py -o section.png \
+kynix3d model render examples/box_with_lid/model.py -o section.png \
   --only body --clip 'z<12.5'       # kapağın altında oyuğu görün
-doichi3d render examples/box_with_lid/model.py -o half.png --clip 'x>=0'
+kynix3d model render examples/box_with_lid/model.py -o half.png --clip 'x>=0'
 
 # Tel kafes, sınır kutusu ve ikisi birlikte
-doichi3d render examples/box_with_lid/model.py -o wire.png --wireframe
-doichi3d render examples/box_with_lid/model.py -o bbox.png --bbox
-doichi3d render examples/box_with_lid/model.py -o wire_bbox.png \
+kynix3d model render examples/box_with_lid/model.py -o wire.png --wireframe
+kynix3d model render examples/box_with_lid/model.py -o bbox.png --bbox
+kynix3d model render examples/box_with_lid/model.py -o wire_bbox.png \
   --only body --wireframe --bbox --clip 'z<12.5'
 ```
 
@@ -155,9 +155,9 @@ iso, iso_back` (varsayılan `iso`). `--az/--el`, yalnızca verilen eksende
 `--view`'i ezer:
 
 ```sh
-doichi3d render examples/sword_prop/model.py -o custom.png --az 35 --el 20
-doichi3d render examples/sword_prop/model.py -o side.png --view front --el 15
-doichi3d render examples/box_with_lid/model.py -o big.png --size 1200x900
+kynix3d model render examples/sword_prop/model.py -o custom.png --az 35 --el 20
+kynix3d model render examples/sword_prop/model.py -o side.png --view front --el 15
+kynix3d model render examples/box_with_lid/model.py -o big.png --size 1200x900
 ```
 
 Notlar: `--focus` tek başına parçayı merkezler ama çerçeveyi büyütmez;
@@ -172,26 +172,26 @@ Notlar: `--focus` tek başına parçayı merkezler ama çerçeveyi büyütmez;
 | Boyut/hız | hafif, ARM/Android/CI'da çalışır | yüzlerce MB, CPU'ya ağır |
 | `auto` | build123d yoksa devreye girer | kuruluysa `auto` bunu seçer |
 | STEP | hayır | evet (`.step`/`.stp`) |
-| Fillet/chamfer | hayır (`DoichiError` fırlatır) | evet |
+| Fillet/chamfer | hayır (`KynixError` fırlatır) | evet |
 | STL/GLB/OBJ, render | evet | evet |
 
-`examples/bracket/model.py`, fillet'i `try/except DoichiError` ile sarar:
+`examples/bracket/model.py`, fillet'i `try/except KynixError` ile sarar:
 mesh backend'de keskin kenarlarla geçer, CAD backend'de yuvarlar. Mesh
 backend'de silindir/koni pürüzsüzlüğü üretimde `segments=` (varsayılan 64)
 ile ayarlanır; `--tolerance` CAD katılarının teselasyonunu etkiler, mesh
 fasetlerini inceltmez.
 
 ```sh
-doichi3d doctor                                   # kurulu backend/deps
-doichi3d render examples/bracket/model.py -o bracket.png --backend mesh
-DOICHI3D_BACKEND=mesh doichi3d render examples/bracket/model.py -o bracket.png
-DOICHI3D_BACKEND=build123d doichi3d export examples/bracket/model.py -o bracket.step
-doichi3d export examples/bracket/model.py -o bracket.step --backend build123d
-doichi3d doctor --backend build123d
+kynix3d model doctor                                   # kurulu backend/deps
+kynix3d model render examples/bracket/model.py -o bracket.png --backend mesh
+KYNIX3D_BACKEND=mesh kynix3d model render examples/bracket/model.py -o bracket.png
+KYNIX3D_BACKEND=build123d kynix3d model export examples/bracket/model.py -o bracket.step
+kynix3d model export examples/bracket/model.py -o bracket.step --backend build123d
+kynix3d model doctor --backend build123d
 ```
 
 `--backend auto|build123d|mesh` alt komuttan **sonra** yazılır (örn.
-`doichi3d render ... --backend mesh`); `DOICHI3D_BACKEND` aynı değerleri
+`kynix3d model render ... --backend mesh`); `KYNIX3D_BACKEND` aynı değerleri
 alır ve `--backend` varsa onu ezer. Geçerli değerler dışındaki her şey
 `unknown backend ...` hatası verir.
 
@@ -203,10 +203,10 @@ STEP dışında tüm formatlar iki backend'de de çalışır.
 
 | Amaç | Format | Komut |
 |---|---|---|
-| 3D baskı (slicer) | STL | `doichi3d export kutu40/model.py -o kutu40/kutu40.stl` |
+| 3D baskı (slicer) | STL | `kynix3d model export kutu40/model.py -o kutu40/kutu40.stl` |
 | CAD değişimi (FreeCAD/Fusion/…) | STEP | `... -o bracket.step --backend build123d` |
-| Oyun / web / Blender | GLB | `doichi3d export examples/sword_prop/model.py -o sword.glb` |
-| Blender / genel mesh değişimi | OBJ | `doichi3d export examples/sword_prop/model.py -o sword.obj` |
+| Oyun / web / Blender | GLB | `kynix3d model export examples/sword_prop/model.py -o sword.glb` |
+| Blender / genel mesh değişimi | OBJ | `kynix3d model export examples/sword_prop/model.py -o sword.obj` |
 
 Varsayılan **assembly** modudur: parçalar, formatın izin verdiği ölçüde
 ayrı kalır (GLB parça adlarını korur; STL tek dosyada birleşir). İki özel
@@ -216,16 +216,16 @@ mod (birbirleriyle kullanılamaz):
 # --fused: tüm parçaları tek katıya birleştirip yazar.
 # Tek parça baskı için. Parçalar gerçek hacimle örtüşmeli (~0,5-2 mm gömme);
 # yalnızca yüz yüze temas, temiz tek gövdeye kaynaklanmayı garanti etmez.
-doichi3d export examples/sword_prop/model.py -o sword_one.stl --fused
+kynix3d model export examples/sword_prop/model.py -o sword_one.stl --fused
 
 # --per-part: parça başına bir dosya, -o bir dizindir.
 # Ayrı baskı, malzeme veya montaj adımları için.
-doichi3d export examples/box_with_lid/model.py -o parts_stl --per-part
+kynix3d model export examples/box_with_lid/model.py -o parts_stl --per-part
 # -> parts_stl/body.stl, lid.stl, knob.stl, feet.stl
 ```
 
 `build` komutu da tek adımda özet + export yapar:
-`doichi3d build kutu40/model.py -o kutu40/kutu40.stl`.
+`kynix3d model build kutu40/model.py -o kutu40/kutu40.stl`.
 Teselasyon inceliği için `--tolerance` (mm, varsayılan 0.1) verilebilir;
 CAD katılarında küçültmek yüzeyi pürüzsüzleştirip dosyayı büyütür. Mesh
 backend fasetlerine etkisi yoktur (bkz. §4).
@@ -235,9 +235,9 @@ backend fasetlerine etkisi yoktur (bkz. §4).
 | Mesaj (kısaltılmış) | Anlamı ve çözüm |
 |---|---|
 | `part is not watertight (open mesh); ...` | Boolean kapalı katı üretmedi; duvar/tabansız kesim, yüzle aynı hizada biten kesici veya temas etmeyen çıkarma. Kesimleri/kesişimleri düzeltin, `--wireframe` ve `--clip 'z<...'` ile bakın, `validate --json` çalıştırın. |
-| `no part named 'x'; available parts: [...]` | Yanlış parça adı (büyük/küçük harf dahil). `doichi3d info model.py --json` ile gerçek adlara bakın. |
+| `no part named 'x'; available parts: [...]` | Yanlış parça adı (büyük/küçük harf dahil). `kynix3d model info model.py --json` ile gerçek adlara bakın. |
 | `duplicate part name 'x'; existing parts: [...]` | Aynı ad ikinci kez `m.add()` edildi. Adı benzersiz yapın ya da şekilleri tek parçada `union()` edin (örn. `feet`, `grip` deseni). |
-| `STEP export needs the build123d ... backend` | STEP mesh backend'de olmaz. `pip install 'doichi3d[cad]'` kurup `--backend build123d` deneyin, ya da STL/GLB/OBJ kullanın. |
+| `STEP export needs the build123d ... backend` | STEP mesh backend'de olmaz. `pip install 'kynix3d[cad]'` kurup `--backend build123d` deneyin, ya da STL/GLB/OBJ kullanın. |
 | `fillet/chamfer is not available in the mesh backend` | Yuvarlatma CAD ister. CAD backend'e geçin veya `bracket` örneğindeki gibi hatayı yakalayıp keskin kenarla devam edin. |
 | `parts 'a' and 'b' overlap by ...% ... union them ... or move them apart` | Uyarı (hata değil; yalnızca `--strict` fail eder). Bileşik parça ise `union()` edin, ayrı montaj ise olduğu gibi bırakın. |
 | `thin feature ... mm (< 0.8 mm)` | 0,8 mm'den ince öge; baskıda kırılabilir. Kalınlaştırın ya da görüntü amaçlı kabul edin. |
@@ -248,13 +248,13 @@ backend fasetlerine etkisi yoktur (bkz. §4).
 | `--fused and --per-part cannot be combined` | Tek çıktı modu seçin. |
 | `cannot infer format from extension ...` / `output extension ... does not match --format ...` | Uzantısız/ad uyumsuz çıktı. `-o model.stl` gibi yazın ya da `--format`'ı kaldırın. |
 | `--per-part output ... is a file, not a directory` | `--per-part` için `-o` dosya değil dizin olmalı. |
-| `unknown backend 'x': expected 'auto', 'build123d' or 'mesh'` | Backend adını düzeltin (`DOICHI3D_BACKEND` dahil). |
-| `model file not found: ...` | Yolu repo kökünden verin ya da `doichi3d new <name>` ile oluşturun. |
-| `... must define build() returning a doichi3d Model` | `model.py`'de `build()` (ya da `create()`/`make()`), `model`/`MODEL` değişkeni veya tek `Shape` döndüren fonksiyon gerekli. |
+| `unknown backend 'x': expected 'auto', 'build123d' or 'mesh'` | Backend adını düzeltin (`KYNIX3D_BACKEND` dahil). |
+| `model file not found: ...` | Yolu repo kökünden verin ya da `kynix3d model new <name>` ile oluşturun. |
+| `... must define build() returning a kynix3d Model` | `model.py`'de `build()` (ya da `create()`/`make()`), `model`/`MODEL` değişkeni veya tek `Shape` döndüren fonksiyon gerekli. |
 | `unknown view 'x'` / `cannot parse size ...` / `size is too small` | Hazır açılar: `front, back, right, left, top, bottom, iso, iso_back` (ya da `--az/--el`). Boyut biçimi `WIDTHxHEIGHT`, en az 50x50. |
 | `highlight color '...' for part '...' is not a color` | `--highlight 'part:#ff0000'` biçiminde geçerli hex/renk adı kullanın. |
 | `... already exists and is not empty; pick another name` (`new`) | Boş olmayan klasör var; başka ad ya da `--dir` seçin. |
-| `part 'x' uses the ... backend but this model uses ...` | Parçalar/backend'ler karışmış. Tüm şekilleri aynı backend ile üretin (`DOICHI3D_BACKEND=...` ya da primitive'de `backend=`); iki backend'i aynı boolean ifadesinde karıştırmayın. |
+| `part 'x' uses the ... backend but this model uses ...` | Parçalar/backend'ler karışmış. Tüm şekilleri aynı backend ile üretin (`KYNIX3D_BACKEND=...` ya da primitive'de `backend=`); iki backend'i aynı boolean ifadesinde karıştırmayın. |
 
-Tanı için ilk adım hep aynıdır: `doichi3d doctor`, sonra
-`doichi3d info model.py --json` ve `doichi3d validate model.py`.
+Tanı için ilk adım hep aynıdır: `kynix3d model doctor`, sonra
+`kynix3d model info model.py --json` ve `kynix3d model validate model.py`.

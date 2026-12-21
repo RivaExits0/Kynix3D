@@ -1,27 +1,27 @@
-"""Command-line interface for Doichi3D: a command-driven 3D editor.
+"""Command-line interface for Kynix3D: a command-driven 3D editor.
 
 Usage:
-    doichi create NAME [--backend auto|build123d|mesh]
-    doichi add <primitive> --name N --size W H D [--at X Y Z]
-    doichi subtract <target> <tool>
-    doichi union <target> <tool>
-    doichi intersect <target> <tool>
-    doichi move <part> --by X Y Z
-    doichi rotate <part> --axis x|y|z --deg D [--pivot X Y Z]
-    doichi scale <part> <factor> [--pivot X Y Z]
-    doichi rename <old> <new>
-    doichi duplicate <old> <new>
-    doichi delete <name>
-    doichi color <part> <color>
-    doichi list [--json]
-    doichi info <part> [--json]
-    doichi screenshot -o view.png [--view ...] [--only/--hide/--highlight]
-    doichi views -o sheet.png
-    doichi check [--json] [--strict]
-    doichi lint [--json]
-    doichi export -o out.stl|step|glb|obj|3mf [--fused | --per-part]
-    doichi undo | redo | history
-    doichi batch commands.txt
+    kynix create NAME [--backend auto|build123d|mesh]
+    kynix add <primitive> --name N --size W H D [--at X Y Z]
+    kynix subtract <target> <tool>
+    kynix union <target> <tool>
+    kynix intersect <target> <tool>
+    kynix move <part> --by X Y Z
+    kynix rotate <part> --axis x|y|z --deg D [--pivot X Y Z]
+    kynix scale <part> <factor> [--pivot X Y Z]
+    kynix rename <old> <new>
+    kynix duplicate <old> <new>
+    kynix delete <name>
+    kynix color <part> <color>
+    kynix list [--json]
+    kynix info <part> [--json]
+    kynix screenshot -o view.png [--view ...] [--only/--hide/--highlight]
+    kynix views -o sheet.png
+    kynix check [--json] [--strict]
+    kynix lint [--json]
+    kynix export -o out.stl|step|glb|obj|3mf [--fused | --per-part]
+    kynix undo | redo | history
+    kynix batch commands.txt
 
 Every command reads scene.json, applies the change, and saves it back.
 Units are millimetres. Parts are referred to by name.
@@ -44,7 +44,11 @@ from .commands import (
     cmd_projects, cmd_use, cmd_rename_project, cmd_duplicate_project,
     cmd_delete_project, cmd_serve,
 )
-from .errors import DoichiError
+from .errors import KynixError
+from .model_cli import (
+    cmd_model_build, cmd_model_doctor, cmd_model_export, cmd_model_info,
+    cmd_model_new, cmd_model_render, cmd_model_validate, cmd_model_views,
+)
 from .workspace import (
     create_project, delete_project, duplicate_project, get_active_project,
     list_projects, rename_project, set_active_project, workspace_dir,
@@ -63,9 +67,9 @@ def _resolve_scene(args) -> Path:
     cwd_scene = Path.cwd() / SCENE_FILE
     if cwd_scene.is_file():
         return cwd_scene
-    raise DoichiError(
+    raise KynixError(
         f"no {SCENE_FILE} found in current directory. "
-        f"Run 'doichi create <name>' first, or pass --project <dir>."
+        f"Run 'kynix create <name>' first, or pass --project <dir>."
     )
 
 
@@ -148,8 +152,8 @@ def _pipe_args(p):
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="doichi",
-        description="Doichi3D: command-driven headless 3D editor.",
+        prog="kynix",
+        description="Kynix3D: command-driven headless 3D editor.",
     )
     parser.add_argument("--version", action="version",
                         version="%(prog)s 0.2.0")
@@ -417,6 +421,100 @@ def build_parser() -> argparse.ArgumentParser:
     p_del_proj.add_argument("--workspace", default=None, help="workspace directory")
     p_del_proj.set_defaults(func=cmd_delete_project)
 
+    # model.py script workflow (load_model based; see model_cli.py)
+    p_model = sub.add_parser(
+        "model", help="model.py workflow: new/render/views/validate/info/export/build/doctor")
+    model_sub = p_model.add_subparsers(dest="model_command", metavar="COMMAND", required=True)
+
+    def _model_common(p):
+        p.add_argument("--backend", choices=("auto", "build123d", "mesh"),
+                       default=None, help="geometry backend")
+
+    p_mnew = model_sub.add_parser("new", help="scaffold NAME/model.py")
+    p_mnew.add_argument("name", help="model name (plain name, no paths)")
+    p_mnew.add_argument("--dir", default=".", help="parent directory")
+    p_mnew.set_defaults(func=cmd_model_new)
+
+    p_mrender = model_sub.add_parser("render", help="render one PNG view of a model.py")
+    p_mrender.add_argument("model", help="path to model.py")
+    _model_common(p_mrender)
+    p_mrender.add_argument("-o", "--output", required=True, help="output PNG path")
+    p_mrender.add_argument("--view", choices=sorted(
+        {"front", "back", "right", "left", "top", "bottom", "iso", "iso_back"}),
+        default="iso", help="named view")
+    p_mrender.add_argument("--az", type=float, default=None, help="camera azimuth (degrees)")
+    p_mrender.add_argument("--el", type=float, default=None, help="camera elevation (degrees)")
+    p_mrender.add_argument("--zoom", type=float, default=None, help="zoom factor (>1 closer)")
+    p_mrender.add_argument("--distance", type=float, default=None, help="view span in mm")
+    p_mrender.add_argument("--focus", default=None, help="part to center on")
+    p_mrender.add_argument("--size", default="900x675", help="WIDTHxHEIGHT px")
+    p_mrender.add_argument("--only", action="append", default=None,
+                           help="render only this part (repeatable, comma-ok)")
+    p_mrender.add_argument("--hide", action="append", default=None,
+                           help="hide this part (repeatable, comma-ok)")
+    p_mrender.add_argument("--highlight", action="append", default=None,
+                           help="highlight PART[:COLOR] (repeatable)")
+    p_mrender.add_argument("--wireframe", action="store_true", help="wireframe overlay")
+    p_mrender.add_argument("--clip", default=None, help="section preview, e.g. z<12")
+    p_mrender.add_argument("--bbox", action="store_true", help="draw bounding box")
+    p_mrender.add_argument("--title", default=None, help="title text")
+    p_mrender.add_argument("--tolerance", type=float, default=0.1,
+                           help="mesh tessellation (mm)")
+    p_mrender.set_defaults(func=cmd_model_render)
+
+    p_mviews = model_sub.add_parser("views", help="3x3 contact sheet of a model.py")
+    p_mviews.add_argument("model", help="path to model.py")
+    _model_common(p_mviews)
+    p_mviews.add_argument("-o", "--output", required=True, help="output PNG")
+    p_mviews.add_argument("--size", default="1500x1100")
+    p_mviews.add_argument("--only", action="append", default=None)
+    p_mviews.add_argument("--hide", action="append", default=None)
+    p_mviews.add_argument("--highlight", action="append", default=None)
+    p_mviews.add_argument("--tolerance", type=float, default=0.1)
+    p_mviews.set_defaults(func=cmd_model_views)
+
+    p_mvalidate = model_sub.add_parser("validate", help="validate a model.py (exit 1 = fail)")
+    p_mvalidate.add_argument("model", help="path to model.py")
+    _model_common(p_mvalidate)
+    p_mvalidate.add_argument("--json", action="store_true")
+    p_mvalidate.add_argument("--strict", action="store_true",
+                             help="treat warnings as failures")
+    p_mvalidate.add_argument("--tolerance", type=float, default=0.1)
+    p_mvalidate.set_defaults(func=cmd_model_validate)
+
+    p_minfo = model_sub.add_parser("info", help="part summary of a model.py")
+    p_minfo.add_argument("model", help="path to model.py")
+    _model_common(p_minfo)
+    p_minfo.add_argument("--json", action="store_true")
+    p_minfo.add_argument("--tolerance", type=float, default=0.1)
+    p_minfo.set_defaults(func=cmd_model_info)
+
+    p_mbuild = model_sub.add_parser("build", help="build + summarize a model.py, optional export")
+    p_mbuild.add_argument("model", help="path to model.py")
+    _model_common(p_mbuild)
+    p_mbuild.add_argument("-o", "--output", default=None, help="also export to this file")
+    p_mbuild.add_argument("--format", choices=("stl", "step", "glb", "obj", "3mf"),
+                          default=None, help="export format (inferred from -o)")
+    p_mbuild.add_argument("--tolerance", type=float, default=0.1)
+    p_mbuild.set_defaults(func=cmd_model_build)
+
+    p_mexport = model_sub.add_parser("export", help="export a model.py to STL/STEP/GLB/OBJ/3MF")
+    p_mexport.add_argument("model", help="path to model.py")
+    _model_common(p_mexport)
+    p_mexport.add_argument("-o", "--output", required=True, help="output file (or dir with --per-part)")
+    p_mexport.add_argument("--format", choices=("stl", "step", "glb", "obj", "3mf"),
+                           default=None, help="format (inferred from extension)")
+    mode = p_mexport.add_mutually_exclusive_group()
+    mode.add_argument("--fused", action="store_true", help="union all parts first")
+    mode.add_argument("--per-part", action="store_true", help="one file per part")
+    p_mexport.add_argument("--tolerance", type=float, default=0.1)
+    p_mexport.set_defaults(func=cmd_model_export)
+
+    p_mdoctor = model_sub.add_parser("doctor", help="environment/backend diagnostics")
+    _model_common(p_mdoctor)
+    p_mdoctor.add_argument("--json", action="store_true")
+    p_mdoctor.set_defaults(func=cmd_model_doctor)
+
     # serve
     p_serve = sub.add_parser("serve", help="start live viewer server")
     p_serve.add_argument("--port", type=int, default=8765, help="port")
@@ -446,7 +544,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         return int(func(args))
-    except DoichiError as exc:
+    except KynixError as exc:
         print(f"error: {exc}", file=sys.stderr)
         if getattr(args, "verbose", False):
             import traceback

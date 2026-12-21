@@ -7,7 +7,7 @@ but only fail with ``strict=True``.
 
 from __future__ import annotations
 
-from .errors import DoichiError
+from .errors import KynixError
 from .model import Model
 
 THIN_MM = 0.8
@@ -21,7 +21,7 @@ def validate_model(model: Model, tolerance: float = 0.1, *,
                    strict: bool = False, check_overlaps: bool = True) -> dict:
     """Validate every part; returns a JSON-serializable report dict."""
     if len(model) == 0:
-        raise DoichiError("model has no parts to validate")
+        raise KynixError("model has no parts to validate")
     issues: list[dict] = []
     part_reports: list[dict] = []
     meshes = model.to_meshes(tolerance)

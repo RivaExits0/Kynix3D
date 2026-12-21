@@ -1,8 +1,8 @@
 """Backend selection.
 
-``DOICHI3D_BACKEND`` may be ``auto`` (default), ``build123d`` or ``mesh``.
+``KYNIX3D_BACKEND`` may be ``auto`` (default), ``build123d`` or ``mesh``.
 ``auto`` prefers build123d (exact CAD + STEP) and falls back to the mesh
-backend when OpenCascade is unavailable -- which is what makes Doichi3D
+backend when OpenCascade is unavailable -- which is what makes Kynix3D
 usable on ARM boards, Android/Termux and small CI runners.
 """
 
@@ -10,17 +10,17 @@ from __future__ import annotations
 
 import os
 
-from .errors import DoichiError
+from .errors import KynixError
 
 _cache: dict[str, object] = {}
 
 
 def requested_backend(explicit: str | None = None) -> str:
-    name = (explicit or os.environ.get("DOICHI3D_BACKEND") or "auto").lower()
+    name = (explicit or os.environ.get("KYNIX3D_BACKEND") or "auto").lower()
     if name not in {"auto", "build123d", "mesh"}:
-        raise DoichiError(
+        raise KynixError(
             f"unknown backend {name!r}: expected 'auto', 'build123d' or 'mesh' "
-            "(or set DOICHI3D_BACKEND)"
+            "(or set KYNIX3D_BACKEND)"
         )
     return name
 

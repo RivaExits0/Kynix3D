@@ -6,7 +6,7 @@ bolts along Y. On the build123d backend the bracket is filleted; the
 mesh backend skips the fillet (see AGENTS.md).
 """
 
-from doichi3d import DoichiError, Model, box, cylinder, extrude_polygon
+from kynix3d import KynixError, Model, box, cylinder, extrude_polygon
 
 
 def _rib(x_center: float):
@@ -34,7 +34,7 @@ def build() -> Model:
     # below half the rib thickness (3 mm) or the fillet self-intersects.
     try:
         bracket = bracket.fillet(1)
-    except DoichiError:
+    except KynixError:
         pass  # mesh backend: sharp edges are fine for a preview/print
 
     # Base holes (axis Z) and upright holes (axis Y).

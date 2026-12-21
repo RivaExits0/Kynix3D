@@ -1,26 +1,38 @@
-# Doichi3D — guide for AI agents
+# Kynix3D — guide for AI agents
 
-Doichi3D is a **headless** Python 3.10+ 3D-modeling toolkit. There is no GUI
+Kynix3D is a **headless** Python 3.10+ 3D-modeling toolkit. There is no GUI
 and no GPU: you build a model in code, render PNG screenshots, **look at
 them**, validate numerically, then export. If this guide and the code ever
-disagree, trust `doichi3d <command> --help` and `src/doichi3d/` (start with
+disagree, trust `kynix3d <command> --help` and `src/kynix3d/` (start with
 `cli.py`, `shapes.py`, `render.py`).
 
 ## 1. The golden loop (non-negotiable)
 
 ```
-create/edit model.py  ->  render  ->  LOOK AT THE IMAGE  ->  validate  ->  fix  ->  export
+create/edit  ->  render  ->  LOOK AT THE IMAGE  ->  validate  ->  fix  ->  export
 ```
 
-1. Scaffold or edit: `doichi3d new my_box`, then edit `my_box/model.py`.
-2. Render: `doichi3d render model.py -o preview.png` (one view), or
-   `doichi3d views model.py -o sheet.png` (3x3 contact sheet, see §3).
+Two equivalent surfaces (same geometry/render/validate/export core):
+
+- **Scene projects**: `kynix3d create NAME`, then `add`/`subtract`/`move`/…
+  commands edit `scene.json` (operation log, atomic saves, `revision`).
+- **model.py scripts**: `kynix3d model new NAME`, edit `NAME/model.py`
+  (`build() -> Model`), drive it with `kynix3d model …` commands.
+- **MCP** (`kynix3d-mcp`): the same loop as tools (`kynix_create/read/edit`
+  with etags, `kynix_check`, `kynix_preview`, `kynix_export`, …) inside one
+  confined workspace — relative paths only, exact-snippet edits.
+
+1. Scaffold or edit (§3 for both surfaces).
+2. Render: scene `kynix3d screenshot -o preview.png [--view …]`, model
+   `kynix3d model render model.py -o preview.png`, or sheet
+   `kynix3d model views …` / `kynix3d views -o sheet.png`.
 3. **Open the PNG and actually look at it** — with your image/vision tool,
    the way a human would look at a screenshot. Do not decide from exit codes,
    code, or volumes alone. Check: overall proportions vs the intended mm,
    orientation/axes, parts missing/floating/intersecting, holes going
-   through, interior/hidden features (use `--clip`/`--hide`, §4).
-4. Validate: `doichi3d validate model.py` (exit 1 = fail, §6).
+   through, interior/hidden features (use `--clip`/`--section`/`--hide`, §4).
+4. Validate: scene `kynix3d check`, model `kynix3d model validate model.py`
+   (exit 1 = fail, §6), or MCP `kynix_check`.
 5. Fix the *smallest* thing the render/validator flagged, then repeat 2–4.
 6. Export only after a render you have inspected **and** a passing validate.
 
@@ -40,7 +52,7 @@ A model is a `model.py` defining `build() -> Model` with named parts
 (names are how the CLI refers to geometry, e.g. `--only lid`):
 
 ```python
-from doichi3d import Model, box, cylinder
+from kynix3d import Model, box, cylinder
 
 def build() -> Model:
     m = Model("box_with_lid")
@@ -62,11 +74,11 @@ Rules:
   Use snake_case; names become handles for `--only/--hide/--highlight/
   --focus`, per-part export filenames, and validation messages.
 - All parts of one model (and both sides of any boolean) must use the
-  **same backend**; mixing raises `DoichiError`.
+  **same backend**; mixing raises `KynixError`.
 - `build()` may also be spelled `create()`/`make()`, or the module may hold
   a `model`/`MODEL` variable — but always write the canonical `build()`.
 
-### Primitives (`from doichi3d import ...`)
+### Primitives (`from kynix3d import ...`)
 
 All primitives are **centered at the origin** unless `at=(x, y, z)` moves
 their center, and operations return *new* shapes (the receiver is unchanged,
@@ -90,22 +102,51 @@ rely on operator precedence for clever one-liners.
 
 ## 3. CLI cheat sheet
 
-Common flags (every command): `--backend auto|build123d|mesh`,
-`--tolerance MM` (default `0.1`, tessellation fineness), `--verbose`
-(full traceback instead of one-line `error: ...`).
+There are two CLI surfaces plus the MCP server. When in doubt trust
+`kynix3d <command> --help` / `kynix3d model <command> --help`.
+
+**Scene editor** (acts on `./scene.json`, or `--scene FILE` / `--project DIR`):
+
+| Command | What it does |
+|---|---|
+| `create NAME [--dir DIR] [--backend B]` | new project with `scene.json` |
+| `add PRIMITIVE --name N …` | add cube/cylinder/sphere/cone/torus/polygon/wedge/pipe part |
+| `subtract\|union\|intersect TARGET TOOL` | boolean ops (tool consumed) |
+| `move\|rotate\|scale\|rename\|duplicate\|delete\|color …` | edit parts (operation-logged, undoable) |
+| `list [--json]` / `info PART [--json]` | parts / one part (JSON has `scene_revision`) |
+| `screenshot -o PNG [render flags §4]` / `views -o PNG` | one view / 3x3 sheet |
+| `check [--json] [--strict]` / `lint` | validate scene (§6) |
+| `repair [--json]` | separate intersecting parts — **do not run blindly** on intentional-overlap models (e.g. `examples/lamborghini`) |
+| `export -o OUT [--format F] [--fused\|--per-part]` | STL/STEP/GLB/OBJ/3MF |
+| `undo\|redo\|history`, `batch FILE` | log history / scripted commands |
+| `projects\|use\|rename-project\|duplicate-project\|delete-project` | workspace projects |
+| `serve [--port N]` | browser viewer server |
+
+**model.py scripts** (`kynix3d model … MODEL.py …`):
 
 | Command | What it does | Example |
 |---|---|---|
-| `new NAME [--dir DIR]` | scaffold `NAME/model.py` + `README.md`; refuses a non-empty existing folder | `doichi3d new my_box` |
-| `build MODEL [-o OUT] [--format F]` | builds, prints part summary + `result: valid/INVALID`, optionally also exports. **Skips overlap checks** (unlike `validate`) | `doichi3d build model.py -o box.stl` |
-| `info MODEL [--json]` | parts, bbox/size per part, volumes, faces, watertight — no issues reported | `doichi3d info model.py --json` |
-| `validate MODEL [--json] [--strict]` | watertight/winding/volume/size errors + thin-feature (<0.8 mm) and >5%-overlap warnings; `--strict` makes warnings fail too | `doichi3d validate model.py` |
-| `render MODEL -o PNG [options]` | one PNG view, headless | `doichi3d render model.py -o preview.png --view iso` |
-| `views MODEL -o PNG` | 3x3 contact sheet (see §1) | `doichi3d views model.py -o sheet.png` |
-| `export MODEL -o OUT [--format F] [--fused \| --per-part]` | STL/STEP/GLB/OBJ; format inferred from `-o` extension (`.stp`→STEP); default = assembly, `--fused` unions all parts first, `--per-part` writes one file per part into the `-o` directory | `doichi3d export model.py -o box.step --fused` |
-| `doctor` | Python version, dependency versions, requested vs active backend; exit 1 if a core dep/backend is broken | `doichi3d doctor` |
+| `model new NAME [--dir DIR]` | scaffold `NAME/model.py` + `README.md`; refuses a non-empty existing folder | `kynix3d model new my_box` |
+| `model build MODEL [-o OUT] [--format F]` | builds, prints part summary + `result: valid/INVALID`, optionally also exports. **Skips overlap checks** (unlike `validate`) | `kynix3d model build model.py -o box.stl` |
+| `model info MODEL [--json]` | parts, bbox/size per part, volumes, faces, watertight — no issues reported | `kynix3d model info model.py --json` |
+| `model validate MODEL [--json] [--strict]` | watertight/winding/volume/size errors + thin-feature (<0.8 mm) and >5%-overlap warnings; `--strict` makes warnings fail too | `kynix3d model validate model.py` |
+| `model render MODEL -o PNG [options]` | one PNG view, headless | `kynix3d model render model.py -o preview.png --view iso` |
+| `model views MODEL -o PNG` | 3x3 contact sheet (see §1) | `kynix3d model views model.py -o sheet.png` |
+| `model export MODEL -o OUT [--format F] [--fused \| --per-part]` | STL/STEP/GLB/OBJ/3MF; format inferred from `-o` extension (`.stp`→STEP); default = assembly, `--fused` unions all parts first, `--per-part` writes one file per part into the `-o` directory | `kynix3d model export model.py -o box.step --fused` |
+| `model doctor [--json]` | Python version, dependency versions, requested vs active backend; exit 1 if a core dep/backend is broken | `kynix3d model doctor` |
 
-Start any unfamiliar environment with `doichi3d doctor`. `--format` and the
+**MCP** (`pip install -e ".[mcp]"`, then `kynix3d-mcp --workspace DIR`):
+`kynix_create/read/edit/list_files` (confined, etag-checked, atomic),
+`kynix_check/get_info/measure/preview/export`, `kynix_interference/section/
+mass_properties/print_report/clear_cache`. Preview renders are cached by
+scene content hash — any edit invalidates them. All tools return structured
+`{ok, error:{code,message}}` results.
+
+Common model-surface flags: `--backend auto|build123d|mesh`,
+`--tolerance MM` (default `0.1`, tessellation fineness), `--verbose`
+(full traceback instead of one-line `error: ...`).
+
+Start any unfamiliar environment with `kynix3d model doctor`. `--format` and the
 output extension must agree when both are given; `--fused` and `--per-part`
 are mutually exclusive.
 
@@ -130,9 +171,9 @@ camera; `--size WIDTHxHEIGHT` (default `900x675`, minimum `50x50`);
   with `--zoom 3` (factor >1, closer) **or** `--distance 40` (view span in
   mm, smaller = closer). Passing both `--zoom` and `--distance` is an error.
   `--focus` alone only recenters; it does not zoom.
-- `--clip z<12`, `--clip x>=0` — section preview: keeps only faces whose
-  center is on one side of an axis plane (axis `x|y|z`, ops `< <= > >= =`;
-  `<` behaves as `<=`, `=` keeps the `<=` side). This is how you *see*
+- `--clip z<12` (model render) / `--section z<12` (scene screenshot) —
+  section preview: a real capped plane slice on one side of an axis plane
+  (axis `x|y|z`, ops `< <= > >= =`; `<` behaves as `<=`). This is how you *see*
   cavities, wall thickness, blind holes and internal overlaps. It affects
   **rendering only** — it never cuts the exported model. If the clip removes
   every face you get an error; move the value or flip the comparison.
@@ -140,11 +181,12 @@ camera; `--size WIDTHxHEIGHT` (default `900x675`, minimum `50x50`);
   --zoom` — drop to a single `render` for those.
 
 Unknown part names in any of these flags fail with an error listing the
-available parts — run `doichi3d info model.py --json` first when unsure.
+available parts — run `kynix3d model info model.py --json` (or scene
+`kynix3d list --json`, or MCP `kynix_get_info`) first when unsure.
 
 ## 5. Backends
 
-Select via `--backend`, or env `DOICHI3D_BACKEND=auto|build123d|mesh`
+Select via `--backend`, or env `KYNIX3D_BACKEND=auto|build123d|mesh`
 (per-command `--backend` wins). Default `auto`: build123d if importable,
 else mesh.
 
@@ -152,15 +194,15 @@ else mesh.
 |---|---|---|
 | Solids | exact CAD | tessellated meshes (curves faceted) |
 | STEP export | **yes** | **no** — clear error, use STL/GLB/OBJ |
-| `fillet()` / `chamfer()` | **yes** (all edges, §7) | **no** — `DoichiError` |
-| Install cost | heavy: `pip install 'doichi3d[cad]'` (hundreds of MB) | light core install; fallback for ARM/Android/CI |
+| `fillet()` / `chamfer()` | **yes** (all edges, §7) | **no** — `KynixError` |
+| Install cost | heavy: `pip install 'kynix3d[cad]'` (hundreds of MB) | light core install; fallback for ARM/Android/CI |
 
 Consequences to plan for:
 
 - If the deliverable needs STEP or fillets, pin the backend explicitly
   (`--backend build123d` / env var) — under `auto`, a machine without
   build123d will silently fall back to mesh and fail only later, at
-  fillet/STEP time. Run `doichi3d doctor` to see the *active* backend.
+  fillet/STEP time. Run `kynix3d model doctor` to see the *active* backend.
 - On the mesh backend, cylinder/cone smoothness is controlled by
   `segments=` (default 64) at construction; `--tolerance` governs
   tessellation of CAD solids and does not refine mesh-backend facets.
@@ -172,15 +214,16 @@ Consequences to plan for:
 |---|---|
 | `0` | success |
 | `1` | validation failed (`validate`, and `build` when INVALID); also `doctor` with a broken core/backend |
-| `2` | usage error: bad flags/arguments, unknown part/view, missing file, or a `DoichiError` from your model — one-line `error: ...` on stderr (add `--verbose` for the traceback) |
+| `2` | usage error: bad flags/arguments, unknown part/view, missing file, or a `KynixError` from your model — one-line `error: ...` on stderr (add `--verbose` for the traceback) |
 
-`validate --json` prints a machine-readable report (`ok`, `strict`,
-`issues[]` with `level/part/message`, per-part `size_mm`, `volume_mm3`,
-`faces`, `watertight`, ...) and **still exits 1 on failure** — read `ok`/
-`issues`, not just the code. `info --json` prints the same part data without
-`issues/ok/strict`. Prefer `--json` whenever you (the agent) parse output;
-use human output only for eyeballing. Note `build`/`info` skip the overlap
-check, so only `validate` warns about overlapping parts.
+`model validate --json` and scene `check --json` print a machine-readable
+report (`ok`, `strict`, `issues[]` with `level/part/message`, per-part
+`size_mm`, `volume_mm3`, `faces`, `watertight`, plus `scene_revision` on
+scene `check`) and **still exit 1 on failure** — read `ok`/`issues`, not
+just the code. `model info --json` prints the same part data without
+`issues/ok/strict`. Prefer `--json` (or MCP structured results) whenever
+you parse output; use human output only for eyeballing. Note `model build`/
+`model info` skip the overlap check, so only validate warns about overlaps.
 
 Validation, in short: errors = not watertight, inconsistent winding, zero
 volume, degenerate/zero-size dimension, empty part. Warnings = any dimension
@@ -227,12 +270,12 @@ counted twice.
    also rounds the hole rims, which frequently fails. If it errors, shrink
    the radius or move the fillet earlier/later (before holes) and re-render.
    For dual-backend portability the established pattern is
-   `try: s = s.fillet(1) except DoichiError: pass` (see
+   `try: s = s.fillet(1) except KynixError: pass` (see
    `examples/bracket`) — but know that this *silently differs* between
    machines; if the fillet is a requirement, pin `--backend build123d`.
 6. **Mixing backends in one expression** (`build123d_shape + mesh_shape`)
-   raises `DoichiError`. Recreate both sides with one backend
-   (`DOICHI3D_BACKEND=...`, or `backend=` on the primitive).
+   raises `KynixError`. Recreate both sides with one backend
+   (`KYNIX3D_BACKEND=...`, or `backend=` on the primitive).
 7. **Thin walls < 0.8 mm** trigger validate warnings and often break
    meshing/printing. Design walls/floors with margin; check the number in
    the render (clip view), not just in your head.
@@ -254,13 +297,15 @@ counted twice.
 - `examples/sword_prop/model.py` — extruded blade profile, torus rotated to
   the X axis, axis="X" grip; display prop only.
 
-Try any of them with `doichi3d views examples/bracket/model.py -o sheet.png`,
-then open the sheet.
+Try any of them with `kynix3d model views examples/bracket/model.py -o sheet.png`,
+then open the sheet. `examples/lamborghini/` is a wedge supercar test model
+with *intentional* overlap warnings — do not `repair` it blindly.
 
 ## 9. Finish checklist
 
 - [ ] Latest `render`/`views` output opened and inspected by eye
-- [ ] `doichi3d validate model.py` exits 0 (or `--strict` if you promised strict)
+- [ ] `kynix3d model validate model.py` (or scene `kynix3d check`) exits 0 (or `--strict` if you promised strict)
 - [ ] Backend is the one the deliverable needs (STEP/fillet ⇒ build123d)
 - [ ] Exported file written with the intended format/mode, e.g.
-      `doichi3d export model.py -o model.stl`, `-o model.step`, `--per-part`
+      `kynix3d model export model.py -o model.stl`, `-o model.step`, `--per-part`
+      (scene: `kynix3d export -o model.stl`; MCP: `kynix_export`)

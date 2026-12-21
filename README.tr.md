@@ -1,4 +1,4 @@
-# Doichi3D
+# Kynix3D
 
 [English](README.md) · **Türkçe**
 
@@ -12,7 +12,7 @@ GPU gerekmez: sayıları kodda düzenlersiniz, sonucu *görmek* için bir PNG ek
 görüntüsü render edersiniz, doğrulamayı çalıştırırsınız ve bir mesh ya da CAD
 dosyası dışa aktarırsınız.
 
-![Doichi3D ile render edilmiş kılıç propu örneği](examples/sword_prop/preview.png)
+![Kynix3D ile render edilmiş kılıç propu örneği](examples/sword_prop/preview.png)
 
 *[`examples/sword_prop/model.py`](examples/sword_prop/model.py) içindeki kılıç propu
 — namlu (blade), siper (crossguard), kabza (grip) ve topuz (pommel) — başsız
@@ -31,40 +31,50 @@ pip install -e .
 # Birkaç yüz MB indirir — bkz. "Dürüst sınırlamalar".
 pip install -e ".[cad]"
 
+# Ajan/MCP entegrasyonu (opsiyonel; çekirdek CLI onsuz da çalışır)
+pip install -e ".[mcp]"
+
 # Kurulu olanı ve aktif backend'i kontrol edin
-doichi3d doctor
+kynix3d model doctor
 ```
 
-Hafif kurulum ~1 dakikalık yoldur. Bir model iskelesi oluşturup tam döngüyü çalıştırın:
+Hafif kurulum ~1 dakikalık yoldur. Aynı döngüyü iki yüzeyden sürebilirsiniz:
+**sahne projeleri** (`scene.json` işlem günlüğü, komutlarla düzenlenir) ve
+**`model.py` betikleri** (`build() -> Model`, tüm örneklerin biçimi):
 
 ```sh
-doichi3d new my_box
-cd my_box
+# Sahne-editör yüzeyi
+kynix3d create my_box && cd my_box
+kynix3d add cube --name body --size 40 20 12 --at 0 0 6
+kynix3d screenshot -o preview.png
+kynix3d check
+kynix3d export -o my_box.stl
 
-doichi3d render model.py -o preview.png
-doichi3d validate model.py
-doichi3d build model.py
-doichi3d export model.py -o my_box.stl
+# model.py yüzeyi
+kynix3d model new my_box2
+kynix3d model render my_box2/model.py -o preview.png
+kynix3d model validate my_box2/model.py
+kynix3d model export my_box2/model.py -o my_box2.stl
 ```
 
 Veya hiçbir şey iskelelemeden paketlenmiş bir örneği doğrudan çalıştırın:
 
 ```sh
-doichi3d render examples/sword_prop/model.py -o preview.png
-doichi3d views examples/sword_prop/model.py -o sheet.png
-doichi3d validate examples/bracket/model.py
-doichi3d export examples/box_with_lid/model.py -o box_with_lid.step   # [cad] backend'i gerekir
+kynix3d model render examples/sword_prop/model.py -o preview.png
+kynix3d model views examples/sword_prop/model.py -o sheet.png
+kynix3d model validate examples/bracket/model.py
+kynix3d model export examples/box_with_lid/model.py -o box_with_lid.step   # [cad] backend'i gerekir
 ```
 
 ## Bir model nasıl çalışır
 
-`model.py`, bir `doichi3d.Model` döndüren `build()` fonksiyonunu tanımlar.
+`model.py`, bir `kynix3d.Model` döndüren `build()` fonksiyonunu tanımlar.
 Parçalar, primitifler ve boolean işlemleriyle kurulmuş isimlendirilmiş katılardır;
 parça adları, CLI'nin geometriye geri dönüş yoludur (`--only lid`,
 `--highlight knob:#ff0000`, parça başına export vb.).
 
 ```python
-from doichi3d import Model, box, cylinder
+from kynix3d import Model, box, cylinder
 
 
 def build() -> Model:
@@ -110,39 +120,87 @@ Tüm alt komutlar şu ortak seçenekleri paylaşır (alt komut adından sonra ka
 
 | Bayrak | Anlamı |
 |---|---|
-| `--backend auto\|build123d\|mesh` | Geometri backend'i. Varsayılan: `auto` veya ayarlıysa `$DOICHI3D_BACKEND`. `auto`, build123d'yi tercih eder ve OpenCascade yoksa mesh backend'ine düşer. |
+| `--backend auto\|build123d\|mesh` | Geometri backend'i. Varsayılan: `auto` veya ayarlıysa `$KYNIX3D_BACKEND`. `auto`, build123d'yi tercih eder ve OpenCascade yoksa mesh backend'ine düşer. |
 | `--tolerance FLOAT` | mm cinsinden mesh teselasyon toleransı (varsayılan `0.1`). Küçük = daha ince mesh, büyük dosyalar. |
 | `--verbose` | Hata durumunda tek satırlık mesaj yerine tam traceback göster. |
 
 Kullanıcı hataları stderr'e tek satırlık bir `error: ...` mesajı basar ve `2`
 koduyla çıkar. Doğrulama başarısızlıkları `1` koduyla çıkar.
 
-| Komut | Amaç | Önemli seçenekler ve örnekler |
-|---|---|---|
-| `doichi3d new NAME [--dir DIR]` | Yeni proje iskelesi: `NAME/model.py` (başlangıç `build()`'i) ve kısa bir `README.md` oluşturur. | `doichi3d new my_box --dir projects` |
-| `doichi3d build MODEL [-o OUT] [--format FMT]` | Modeli yükler ve kurar, özet basar (boyut, hacim, parça başına yüz/su geçirmezlik), geçersizse `1` ile çıkar. `-o` ayrıca dışa aktarır. | `doichi3d build model.py -o my_box.stl` |
-| `doichi3d render MODEL -o PNG` | Tek başsız PNG görünümü render eder. | `--view front\|back\|right\|left\|top\|bottom\|iso\|iso_back` (varsayılan `iso`); `--az/--el` kamera açıları `--view`'i geçersiz kılar; `--size WIDTHxHEIGHT` (varsayılan `900x675`, en küçük `50x50`); `--distance MM` veya `--zoom FACTOR` (birbirini dışlar); `--focus PART` |
-| `doichi3d render` (parça filtreleri) | İsimlendirilmiş parçaları gösterir, gizler veya vurgular; kesit ve sınırlayıcı kutu önizlemeleri. | `--only a,b` / `--hide c` (tekrarlanabilir, virgülle ayrılabilir); `--highlight PART[:COLOR]`; `--wireframe`; `--clip z<12` (örn. `z<12`, `x>=0`); `--bbox`; `--title TEXT` |
-| `doichi3d views MODEL -o PNG` | 3x3 temas tablosu (contact sheet) PNG render eder (birden çok açı tek görüntüde). | `--size WIDTHxHEIGHT` (varsayılan `1500x1100`); `--only`, `--hide`, `--highlight` yukarıdaki gibi |
-| `doichi3d validate MODEL` | Modelin gerçek, kapalı bir katı olup olmadığını kontrol eder: parça başına su geçirmezlik/sarım, sıfır hacim veya dejenere boyut, boş parçalar; ayrıca ince özellikler (< 0.8 mm) ve (best-effort) önemli parça çakışmaları için uyarılar. | Makineyle okunabilir çıktı için `--json`; `--strict` uyarılarda da başarısız olur |
-| `doichi3d info MODEL` | Model/parça boyutlarını, hacimleri, yüz sayılarını ve su geçirmezlik durumunu basar — ya da ajanlar için JSON çıktısı verir. | `--json` |
-| `doichi3d export MODEL -o OUT` | Modeli dışa aktarır. Format, `--format` verilmedikçe `-o` uzantısından çıkarılır. | `--format stl\|step\|glb\|obj`; `--fused` (tüm parçaları tek katıda birleştirir) veya `--per-part` (parça başına bir dosya, `-o` dizinine) — birbirini dışlar |
-| `doichi3d doctor` | Python sürümünü, bağımlılık sürümlerini ve aktif backend'i basar; çekirdek bağımlılıklar yoksa veya backend hatalıysa `1` ile çıkar. | Belirli bir backend'i kontrol etmek için `--backend ...` |
+İki CLI yüzeyi aynı geometri/render/validate/export çekirdeğini paylaşır.
+Kesin bayraklar için `kynix3d <komut> --help` çalıştırın.
+
+**Sahne editörü** (`scene.json` üzerinde; `--project DIR` ile başka proje):
+
+| Komut | Amaç |
+|---|---|
+| `kynix3d create NAME` | Yeni sahne projesi (atomik kayıt, monoton `revision`). |
+| `kynix3d add cube\|cylinder\|sphere\|cone\|torus\|polygon\|wedge\|pipe --name N …` | Primitif parça ekle. |
+| `kynix3d subtract\|union\|intersect HEDEF ARAÇ` | Boolean işlemler (araç parça tüketilir). |
+| `kynix3d move\|rotate\|scale\|rename\|duplicate\|delete\|color` | Parça düzenleme; her düzenleme işlem günlüğüne yazılır (undo/redo). |
+| `kynix3d list [--json]` / `kynix3d info PARÇA [--json]` | Parça özeti / tek parça boyutları (`scene_revision` dahil). |
+| `kynix3d screenshot -o PNG` / `kynix3d views -o PNG` | Tek görünüm / 3x3 temas tablosu (`--view`, `--only/--hide/--highlight`, `--section`, `--wireframe`, `--bbox`, `--focus`, `--zoom/--distance`). |
+| `kynix3d check [--json] [--strict]` / `kynix3d lint` | Sahneyi doğrula. |
+| `kynix3d repair` | Gerçekten çakışan parçaları ayır (geçmişe yazılır; kasten çakışan modellerde körlemesine çalıştırma). |
+| `kynix3d export -o OUT [--fused\|--per-part]` | STL/STEP/GLB/OBJ/3MF dışa aktar. |
+| `kynix3d undo\|redo\|history`, `kynix3d batch DOSYA` | Geçmiş ve toplu komut dosyaları. |
+| `kynix3d projects\|use\|…`, `kynix3d serve` | Çalışma alanı projeleri; tarayıcı görüntüleyici sunucusu. |
+
+**model.py betikleri** (`kynix3d model …`):
+
+| Komut | Amaç |
+|---|---|
+| `kynix3d model new NAME` | `NAME/model.py` + `README.md` iskelesi. |
+| `kynix3d model render MODEL -o PNG` | Tek PNG görünümü (`--view`, `--az/--el`, `--size`, `--only/--hide/--highlight`, `--clip`, `--wireframe`, `--bbox`, `--focus`). **PNG'yi açıp bakın.** |
+| `kynix3d model views MODEL -o PNG` | 3x3 temas tablosu. |
+| `kynix3d model validate MODEL [--json] [--strict]` | Su geçirmezlik/hacim/boyut hataları + ince özellik ve çakışma uyarıları; fail ise çıkış `1`. |
+| `kynix3d model info MODEL [--json]` | Parça boyutları, hacimler, yüzler, su geçirmezlik. |
+| `kynix3d model build MODEL [-o OUT]` | Özet + geçerlilik; istenirse export. |
+| `kynix3d model export MODEL -o OUT [--fused\|--per-part]` | Dışa aktarım (format `-o` uzantısından). |
+| `kynix3d model doctor [--json]` | Python/bağımlılık sürümleri + aktif backend. |
 
 İnceleme bayraklarıyla render örneği:
 
 ```sh
-doichi3d render model.py -o preview.png --view iso \
+kynix3d model render model.py -o preview.png --view iso \
     --only body,lid --highlight knob:#ff0000 --bbox
 
-doichi3d render model.py -o section.png --clip z<12 --wireframe
+kynix3d model render model.py -o section.png --clip z<12 --wireframe
 ```
+
+## MCP sunucusu (ajan-öncelikli)
+
+```sh
+pip install -e ".[mcp]"
+kynix3d-mcp --workspace ./my_project        # veya KYNIX3D_MCP_WORKSPACE
+```
+
+MCP istemci yapılandırması (stdio):
+
+```json
+{
+  "mcpServers": {
+    "kynix3d": {
+      "command": "kynix3d-mcp",
+      "args": ["--workspace", "./my_project"]
+    }
+  }
+}
+```
+
+Tüm yollar çalışma alanı köküne göreli ve sınırlıdır (kaçışlar reddedilir),
+yazmalar atomiktir, düzenlemeler etag kontrollü birebir snippet değişimidir.
+Araçlar: `kynix_create`, `kynix_read`, `kynix_edit`, `kynix_list_files`,
+`kynix_check`, `kynix_get_info`, `kynix_measure`, `kynix_preview`
+(içerik-hash'li render önbelleği), `kynix_export`, `kynix_interference`,
+`kynix_section`, `kynix_mass_properties`, `kynix_print_report`,
+`kynix_clear_cache`. `mcp` paketi opsiyoneldir; çekirdek CLI onsuz çalışır.
 
 ## Çıktı biçimleri
 
 | Biçim | Üreten | Notlar |
 |---|---|---|
-| PNG | `render`, `views` | İnsanlar veya ajanlar tarafından görsel inceleme için başsız ekran görüntüleri (matplotlib, yalnızca CPU). |
+| PNG | `render`, `views` | İnsanlar veya ajanlar tarafından görsel inceleme için başsız ekran görüntüleri (CPU z-buffer rasterizörü). |
 | STL | `export`, `build -o` | Mesh biçimi; her iki backend'de de çalışır. Çok parçalı montajlar tek mesh'te birleşir. |
 | OBJ | `export`, `build -o` | Mesh biçimi; her iki backend'de de çalışır. |
 | GLB | `export`, `build -o` | Mesh sahnesi; biçimin izin verdiği yerde parça adlarını korur. Her iki backend'de de çalışır. |
@@ -156,8 +214,8 @@ ayrı kalır), `--fused` (önce her şeyi tek katıda birleştirir) ve `--per-pa
 
 | Backend | Seçildiği yol | Sağladıkları |
 |---|---|---|
-| `build123d` | `--backend build123d`, `$DOICHI3D_BACKEND=build123d` veya kuruluysa `auto` | Kesin OpenCascade katıları, STEP export, fillet/chamfer. Ağırdır: birkaç yüz MB kurulum. |
-| `mesh` | `--backend mesh`, `$DOICHI3D_BACKEND=mesh` veya `auto` yedeği | trimesh + manifold3d ile hafif mesh'ler. STL/GLB/OBJ export, render, doğrulama. STEP yok, fillet/chamfer yok. |
+| `build123d` | `--backend build123d`, `$KYNIX3D_BACKEND=build123d` veya kuruluysa `auto` | Kesin OpenCascade katıları, STEP export, fillet/chamfer. Ağırdır: birkaç yüz MB kurulum. |
+| `mesh` | `--backend mesh`, `$KYNIX3D_BACKEND=mesh` veya `auto` yedeği | trimesh + manifold3d ile hafif mesh'ler. STL/GLB/OBJ export, render, doğrulama. STEP yok, fillet/chamfer yok. |
 
 Bir modeldeki tüm şekiller aynı backend'den gelmelidir; bunları karıştırmaya
 kalkarsanız loader ve `Shape` işlemleri açık bir hata verir.
@@ -187,7 +245,7 @@ aktarabileceğiniz tek bir `model.py`'dir:
   `.fillet()` / `.chamfer()` hata verir. v0.1'de fillet/chamfer bir şeklin
   *tüm* kenarlarına uygulanır — henüz kenar başına seçim yoktur.
 - **Keskin yüzeyli mekanik parçalar tatlı noktadır; organik şekiller değildir.**
-  Doichi3D; primitifler, boolean'lar ve poligon ekstrüzyonlarıyla
+  Kynix3D; primitifler, boolean'lar ve poligon ekstrüzyonlarıyla
   modellendiğinden köşebentler, muhafazalar, kapaklar, menteşeler ve benzeri
   mekanik parçalar iyi çalışır. Heykel (sculpting), altbölme yüzey
   (subdivision-surface) veya serbest form modelleme iş akışı yoktur.
@@ -210,11 +268,11 @@ aktarabileceğiniz tek bir `model.py`'dir:
 
 ```text
 .
-├── src/doichi3d/
-│   ├── cli.py               # doichi3d new|build|render|views|validate|export|info|doctor
+├── src/kynix3d/
+│   ├── cli.py               # scene CLI + model komutları
 │   ├── model.py             # Model / Part kapları (isimlendirilmiş parçalar, mm)
 │   ├── shapes.py            # Shape sarmalayıcı, primitifler, boolean'lar, dönüşümler
-│   ├── backends.py          # backend seçimi (auto / build123d / mesh, $DOICHI3D_BACKEND)
+│   ├── backends.py          # backend seçimi (auto / build123d / mesh, $KYNIX3D_BACKEND)
 │   ├── backend_build123d.py # kesin CAD katıları, STEP, fillet/chamfer (OpenCascade)
 │   ├── backend_mesh.py      # hafif mesh backend'i (trimesh + manifold3d)
 │   ├── render.py            # başsız PNG render'lar ve 3x3 temas tabloları
@@ -233,13 +291,16 @@ Geliştirme: test extra'sını `pip install -e ".[test]"` ile kurun, sonra
 
 ## Yol haritası
 
-Planlanan yönler — **v0.1'de uygulanmadı**:
+Uygulandı: sahne editörü + işlem günlüğü, model.py iş akışı, tarayıcı
+görüntüleyici, render önbellekli MCP sunucusu.
 
-- **MCP sunucusu** — model/render/validate/export döngüsünü MCP uyumlu AI
-  istemcilerine araç olarak sunmak.
-- **Tarayıcı görüntüleyici** — model'leri yalnızca render edilmiş PNG'lerle
-  değil, tarayıcıda etkileşimli görüntülemek.
+Planlanan yönler — **uygulanmadı**:
+
+- Kenar seçmeli fillet/chamfer (şu an tüm kenarlar).
+- Sahne işlem günlüğünde animasyon/anahtar kareler.
+- Parça renginin ötesinde zengin malzemeler.
+- Serbest biçim/heykel modelleme (bkz. "Dürüst sınırlamalar" — bunun için Blender kullanın).
 
 ## Lisans
 
-MIT — bkz. [LICENSE](LICENSE). Copyright © 2026 Doichi3D contributors.
+MIT — bkz. [LICENSE](LICENSE). Copyright © 2026 Kynix3D contributors.

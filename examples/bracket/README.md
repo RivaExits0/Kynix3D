@@ -28,10 +28,10 @@ Tüm birimler **mm**.
 
 ```bash
 cd examples/bracket
-doichi3d render model.py -o preview.png
-doichi3d views model.py -o sheet.png
-doichi3d validate model.py
-doichi3d export model.py -o bracket.stl
+kynix3d render model.py -o preview.png
+kynix3d views model.py -o sheet.png
+kynix3d validate model.py
+kynix3d export model.py -o bracket.stl
 ```
 
 ## Kurcalanabilecek Parametreler

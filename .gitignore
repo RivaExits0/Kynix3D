@@ -38,7 +38,7 @@ htmlcov/
 .DS_Store
 Thumbs.db
 
-# Doichi3D generated
+# Kynix3D generated
 *.stl
 *.step
 *.stp

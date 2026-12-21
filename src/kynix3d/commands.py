@@ -9,8 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from .backends import get_backend, requested_backend
-from .errors import DoichiError
+from .errors import KynixError
 from .scene import Scene, _make_primitive
 from .workspace import (
     create_project, delete_project, duplicate_project, get_active_project,
@@ -47,13 +46,13 @@ def _list_parts(scene: Scene) -> list[str]:
 def cmd_init(args) -> int:
     try:
         target = create_project(args.name, args.dir, args.backend)
-    except DoichiError as exc:
+    except KynixError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     set_active_project(args.name, args.dir)
     print(f"created {target}/{SCENE_FILE}")
     print(f"active project: {args.name}")
-    print(f"next: cd {target} && doichi add cube --name body --size 40 20 12")
+    print(f"next: cd {target} && kynix add cube --name body --size 40 20 12")
     return 0
 
 
@@ -88,7 +87,7 @@ def _primitive_args(prim: str, args) -> dict[str, Any]:
             else:
                 flat.append(item)
         if len(flat) < 6 or len(flat) % 2 != 0:
-            raise DoichiError("polygon needs at least 3 points (x y pairs)")
+            raise KynixError("polygon needs at least 3 points (x y pairs)")
         for i in range(0, len(flat), 2):
             pts.append([float(flat[i]), float(flat[i + 1])])
         params["points"] = pts
@@ -103,7 +102,7 @@ def _primitive_args(prim: str, args) -> dict[str, Any]:
         params["height"] = float(args.height)
         params["axis"] = args.axis.upper()
     else:
-        raise DoichiError(f"unknown primitive {prim!r}")
+        raise KynixError(f"unknown primitive {prim!r}")
 
     if args.at:
         params["at"] = [float(args.at[0]), float(args.at[1]), float(args.at[2])]
@@ -113,7 +112,7 @@ def _primitive_args(prim: str, args) -> dict[str, Any]:
 def cmd_add(args) -> int:
     scene = _load_scene(args.scene, args.project)
     if scene.has_part(args.name):
-        raise DoichiError(
+        raise KynixError(
             f"duplicate part name {args.name!r}; existing parts: {scene.part_names()}"
         )
     primitive = "cube" if args.primitive == "box" else args.primitive
@@ -149,7 +148,7 @@ def cmd_add(args) -> int:
 
 def _op_boolean(scene: Scene, args, op: str) -> None:
     if args.target == args.tool:
-        raise DoichiError(f"cannot {op} a part with itself")
+        raise KynixError(f"cannot {op} a part with itself")
     if not scene.has_part(args.target):
         _unknown(scene, args.target)
     if not scene.has_part(args.tool):
@@ -220,7 +219,7 @@ def cmd_scale(args) -> int:
         _unknown(scene, args.name)
     factor = float(args.factor)
     if factor <= 0:
-        raise DoichiError(f"scale factor must be > 0, got {factor}")
+        raise KynixError(f"scale factor must be > 0, got {factor}")
     pivot = [float(args.pivot[0]), float(args.pivot[1]), float(args.pivot[2])] if args.pivot else None
     scene.operations.append(
         {"op": "scale", "name": args.name, "factor": factor, "pivot": pivot}
@@ -239,7 +238,7 @@ def cmd_rename(args) -> int:
     if not scene.has_part(args.old):
         _unknown(scene, args.old)
     if scene.has_part(args.new):
-        raise DoichiError(f"duplicate part name {args.new!r}; existing parts: {scene.part_names()}")
+        raise KynixError(f"duplicate part name {args.new!r}; existing parts: {scene.part_names()}")
     scene.operations.append({"op": "rename", "old": args.old, "new": args.new})
     scene.parts[args.new] = scene.parts.pop(args.old)
     scene.history_index = len(scene.operations)
@@ -253,7 +252,7 @@ def cmd_duplicate(args) -> int:
     if not scene.has_part(args.old):
         _unknown(scene, args.old)
     if scene.has_part(args.new):
-        raise DoichiError(f"duplicate part name {args.new!r}; existing parts: {scene.part_names()}")
+        raise KynixError(f"duplicate part name {args.new!r}; existing parts: {scene.part_names()}")
     scene.operations.append({"op": "duplicate", "old": args.old, "new": args.new})
     scene.parts[args.new] = scene.part_def_from_op(scene.operations[-1])  # type: ignore[attr-defined]
     scene.history_index = len(scene.operations)
@@ -295,6 +294,7 @@ def cmd_list(args) -> int:
             "name": scene.name,
             "units": scene.units,
             "backend": scene.backend,
+            "scene_revision": scene.revision,
             "parts": [
                 {
                     "name": n,
@@ -374,9 +374,9 @@ def cmd_history(args) -> int:
     for i, op in enumerate(scene.operations):
         mark = " <--" if i == scene.history_index - 1 else ""
         if i < scene.history_index:
-            print(f"  [{i}] {op['op']}{mark}")
+            print(f"  [{i}] {op.get('op', '?')}{mark}")
         else:
-            print(f"  [{i}] (pending) {op['op']}{mark}")
+            print(f"  [{i}] (pending) {op.get('op', '?')}{mark}")
     return 0
 
 
@@ -408,7 +408,7 @@ def _solid_intersection_volume(a, b) -> float:
 def auto_repair_overlaps(scene: Scene, gap: float = 0.25, max_moves: int = 200) -> list[dict[str, Any]]:
     """Separate intersecting parts and record every translation in history."""
     if gap < 0:
-        raise DoichiError("repair gap must be >= 0")
+        raise KynixError("repair gap must be >= 0")
     moved: list[dict[str, Any]] = []
     for _ in range(max_moves):
         shapes = _build_all(scene)
@@ -467,6 +467,7 @@ def cmd_check(args) -> int:
             _save_scene(scene, args.scene, args.project)
     model = _build_model(scene)
     report = validate_model(model, strict=args.strict)
+    report["scene_revision"] = scene.revision
     if args.json:
         print(json.dumps(report, indent=2))
     else:
@@ -556,8 +557,8 @@ def cmd_export(args) -> int:
 def cmd_batch(args) -> int:
     batch_path = Path(args.file)
     if not batch_path.is_file():
-        raise DoichiError(f"batch file not found: {batch_path}")
-    # Read non-empty non-comment lines; each line is one doichi command.
+        raise KynixError(f"batch file not found: {batch_path}")
+    # Read non-empty non-comment lines; each line is one kynix command.
     import shlex
 
     with batch_path.open(encoding="utf-8") as f:
@@ -605,83 +606,24 @@ def _parse_size(text: str) -> tuple[int, int]:
 
     match = re.fullmatch(r"\s*(\d+)\s*x\s*(\d+)\s*", text)
     if not match:
-        raise DoichiError(f"cannot parse size {text!r}; use WIDTHxHEIGHT, e.g. 900x675")
+        raise KynixError(f"cannot parse size {text!r}; use WIDTHxHEIGHT, e.g. 900x675")
     width, height = int(match.group(1)), int(match.group(2))
     if width < 50 or height < 50:
-        raise DoichiError("size is too small (minimum 50x50)")
+        raise KynixError("size is too small (minimum 50x50)")
     return width, height
 
 
 def _unknown(scene: Scene, name: str) -> None:
-    raise DoichiError(
+    raise KynixError(
         f"unknown part {name!r}; existing parts: {scene.part_names()}"
     )
 
 
 def _build_all(scene: Scene) -> dict[str, Any]:
-
-    backend_name = requested_backend(scene.backend)
-    be = get_backend(backend_name)
-    shapes: dict[str, Any] = {}
-    for op in scene.operations[: scene.history_index]:
-        kind = op["op"]
-        if kind == "add":
-            params = op.get("params") or {}
-            shape = _make_primitive(be, op["primitive"], params)
-            shapes[op["name"]] = shape
-        elif kind in ("subtract", "union", "intersect"):
-            a, b = shapes[op["target"]], shapes[op["tool"]]
-            if kind == "subtract":
-                shapes[op["target"]] = a.cut(b)
-            elif kind == "union":
-                shapes[op["target"]] = a.union(b)
-            else:
-                shapes[op["target"]] = a.intersect(b)
-            shapes.pop(op["tool"], None)
-        elif kind == "move":
-            by = tuple(float(v) for v in op.get("by") or (0, 0, 0))
-            shapes[op["name"]] = shapes[op["name"]].translate(by)
-        elif kind == "rotate":
-            axis = op.get("axis", "Z")
-            deg = float(op.get("deg", 0))
-            pivot = op.get("pivot")
-            shape = shapes[op["name"]]
-            if pivot:
-                px, py, pz = (float(v) for v in pivot)
-                shape = shape.translate((-px, -py, -pz))
-                shape = shape.rotate(axis, deg)
-                shape = shape.translate((px, py, pz))
-            else:
-                lo, hi = shape.bbox
-                cx = (lo[0] + hi[0]) / 2.0
-                cy = (lo[1] + hi[1]) / 2.0
-                cz = (lo[2] + hi[2]) / 2.0
-                shape = shape.translate((-cx, -cy, -cz))
-                shape = shape.rotate(axis, deg)
-                shape = shape.translate((cx, cy, cz))
-            shapes[op["name"]] = shape
-        elif kind == "scale":
-            factor = float(op.get("factor", 1))
-            pivot = op.get("pivot")
-            shape = shapes[op["name"]]
-            if pivot:
-                px, py, pz = (float(v) for v in pivot)
-                shape = shape.translate((-px, -py, -pz))
-            shape = shape.scale(factor)
-            if pivot:
-                shape = shape.translate((px, py, pz))
-            shapes[op["name"]] = shape
-        elif kind == "rename":
-            old, new = op["old"], op["new"]
-            if old in shapes:
-                shapes[new] = shapes.pop(old)
-        elif kind == "duplicate":
-            old, new = op["old"], op["new"]
-            if old in shapes:
-                shapes[new] = shapes[old].copy()
-        elif kind == "delete":
-            shapes.pop(op["name"], None)
-    return shapes
+    """Replay the operation log. Delegates to Scene.build_shapes() so there
+    is exactly one replay implementation (the duplicated copy diverged and
+    produced KeyErrors instead of actionable KynixErrors)."""
+    return scene.build_shapes()
 
 
 def _build_model(scene: Scene) -> Any:
@@ -692,7 +634,7 @@ def _build_shape(scene: Scene, name: str, be: Any) -> Any:
     for op in scene.operations[: scene.history_index]:
         if op["op"] == "add" and op["name"] == name:
             return _make_primitive(be, op["primitive"], op.get("params") or {})
-    raise DoichiError(f"cannot build shape for part {name!r}")
+    raise KynixError(f"cannot build shape for part {name!r}")
 
 
 def _build_shape_from_op(scene: Scene, name: str, be: Any, shapes_cache: dict) -> Any:
@@ -701,7 +643,7 @@ def _build_shape_from_op(scene: Scene, name: str, be: Any, shapes_cache: dict) -
     # Rebuild by replaying from scratch (simple but correct for small scenes)
     all_shapes = _build_all(scene)
     if name not in all_shapes:
-        raise DoichiError(f"unknown part {name!r}")
+        raise KynixError(f"unknown part {name!r}")
     shapes_cache[name] = all_shapes[name]
     return all_shapes[name]
 
@@ -735,7 +677,7 @@ def cmd_use(args) -> int:
     ws = args.workspace
     projects = [p["name"] for p in list_projects(ws)]
     if args.name not in projects:
-        raise DoichiError(
+        raise KynixError(
             f"project {args.name!r} not found in {workspace_dir(ws)}; "
             f"existing: {projects}"
         )
@@ -748,7 +690,7 @@ def cmd_rename_project(args) -> int:
     ws = args.workspace
     try:
         rename_project(args.old, args.new, ws)
-    except DoichiError as exc:
+    except KynixError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     print(f"renamed project '{args.old}' -> '{args.new}'")
@@ -759,7 +701,7 @@ def cmd_duplicate_project(args) -> int:
     ws = args.workspace
     try:
         duplicate_project(args.old, args.new, ws)
-    except DoichiError as exc:
+    except KynixError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     print(f"duplicated project '{args.old}' -> '{args.new}'")
@@ -770,7 +712,7 @@ def cmd_delete_project(args) -> int:
     ws = args.workspace
     try:
         delete_project(args.name, ws, yes=args.yes)
-    except DoichiError as exc:
+    except KynixError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     print(f"deleted project '{args.name}'")

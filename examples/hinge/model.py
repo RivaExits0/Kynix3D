@@ -7,7 +7,7 @@ inside with 0.3 mm radial clearance instead of overlapping the leaves.
 Neighbouring knuckle segments keep a 0.6 mm axial gap so the hinge rotates.
 """
 
-from doichi3d import Model, box, cylinder
+from kynix3d import Model, box, cylinder
 
 
 def _leaf(side: int):

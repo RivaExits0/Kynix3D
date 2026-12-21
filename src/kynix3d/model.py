@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .backends import get_backend
-from .errors import DoichiError
+from .errors import KynixError
 from .shapes import Shape
 
 # Distinct, colorblind-friendly-ish default palette (matplotlib hex).
@@ -35,7 +35,7 @@ class Model:
     def __init__(self, name: str = "model", backend: str | None = None,
                  units: str = "mm"):
         if units != "mm":
-            raise DoichiError("Doichi3D models are always in mm (units='mm')")
+            raise KynixError("Kynix3D models are always in mm (units='mm')")
         self.name = name
         self.units = units
         self._backend_name = backend  # resolved lazily on first add()
@@ -58,14 +58,14 @@ class Model:
     def add(self, name: str, shape: Shape, color: str | None = None) -> Model:
         """Add a named part. Returns self so calls can be chained."""
         if not isinstance(shape, Shape):
-            raise DoichiError(
-                f"part {name!r}: expected a Shape from doichi3d primitives, "
+            raise KynixError(
+                f"part {name!r}: expected a Shape from kynix3d primitives, "
                 f"got {type(shape).__name__}"
             )
         if not name or not str(name).strip():
-            raise DoichiError("part name must not be empty")
+            raise KynixError("part name must not be empty")
         if name in self._parts:
-            raise DoichiError(
+            raise KynixError(
                 f"duplicate part name {name!r}; existing parts: {self.names}. "
                 "Rename one of them."
             )
@@ -79,17 +79,17 @@ class Model:
                     # mesh backend; the reverse is not possible.
                     shape = Shape(shape.to_mesh(), model_backend)
                 else:
-                    raise DoichiError(
+                    raise KynixError(
                         f"part {name!r} uses the {shape.backend.name} backend but "
                         f"this model uses {model_backend.name}; recreate the shape "
-                        "with the same backend (DOICHI3D_BACKEND=...)"
+                        "with the same backend (KYNIX3D_BACKEND=...)"
                     )
         self._parts[name] = Part(name=name, shape=shape, color=color)
         return self
 
     def part(self, name: str) -> Part:
         if name not in self._parts:
-            raise DoichiError(
+            raise KynixError(
                 f"no part named {name!r}; available parts: {self.names or '(none)'}"
             )
         return self._parts[name]
@@ -124,7 +124,7 @@ class Model:
     # -- whole-model queries --------------------------------------------------
     def _require_parts(self) -> None:
         if not self._parts:
-            raise DoichiError("model has no parts; add at least one with Model.add()")
+            raise KynixError("model has no parts; add at least one with Model.add()")
 
     @property
     def bbox(self) -> tuple[Vec3, Vec3]:

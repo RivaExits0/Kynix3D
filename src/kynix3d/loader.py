@@ -16,16 +16,16 @@ import os
 import sys
 from pathlib import Path
 
-from .errors import DoichiError
+from .errors import KynixError
 from .model import Model
 from .shapes import Shape
 
 
 def _load_module(path: Path):
-    module_name = f"doichi3d_model_{path.stem}_{abs(hash(str(path.resolve()))) % 10**8}"
+    module_name = f"kynix3d_model_{path.stem}_{abs(hash(str(path.resolve()))) % 10**8}"
     spec = importlib.util.spec_from_file_location(module_name, path)
     if spec is None or spec.loader is None:
-        raise DoichiError(f"cannot import model file {path}")
+        raise KynixError(f"cannot import model file {path}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[module_name] = module
     # Sibling imports (e.g. shared params.py next to model.py) should work.
@@ -35,10 +35,10 @@ def _load_module(path: Path):
         sys.path.insert(0, parent)
     try:
         spec.loader.exec_module(module)
-    except DoichiError:
+    except KynixError:
         raise
     except Exception as exc:
-        raise DoichiError(
+        raise KynixError(
             f"model file {path.name} raised {type(exc).__name__}: {exc}. "
             "Fix the traceback above/below in your model.py (run with --verbose "
             "for the full traceback)."
@@ -69,10 +69,10 @@ def _load_model_inner(path: str | Path, backend: str | None = None) -> Model:
     """Import ``path`` (a model.py) and return its Model."""
     model_path = Path(path).expanduser()
     if not model_path.is_file():
-        raise DoichiError(
+        raise KynixError(
             f"model file not found: {model_path}. "
             "Pass a path like examples/bracket/model.py or create one with "
-            "'doichi3d new <name>'."
+            "'kynix3d new <name>'."
         )
     module = _load_module(model_path)
 
@@ -82,10 +82,10 @@ def _load_model_inner(path: str | Path, backend: str | None = None) -> Model:
         if callable(func):
             try:
                 result = _call_builder(func, backend)
-            except DoichiError:
+            except KynixError:
                 raise
             except Exception as exc:
-                raise DoichiError(
+                raise KynixError(
                     f"{attr}() in {model_path.name} raised "
                     f"{type(exc).__name__}: {exc} (run with --verbose for the traceback)"
                 ) from exc
@@ -99,9 +99,9 @@ def _load_model_inner(path: str | Path, backend: str | None = None) -> Model:
         wrapped = Model(name=model_path.stem, backend=backend)
         return wrapped.add("part", result)
     if not isinstance(result, Model):
-        raise DoichiError(
-            f"{model_path.name} must define build() returning a doichi3d Model, "
-            "e.g.\n  from doichi3d import Model, box\n"
+        raise KynixError(
+            f"{model_path.name} must define build() returning a kynix3d Model, "
+            "e.g.\n  from kynix3d import Model, box\n"
             "  def build():\n"
             "      m = Model('mine')\n"
             "      m.add('body', box(40, 20, 10))\n"
@@ -114,22 +114,22 @@ def _load_model_inner(path: str | Path, backend: str | None = None) -> Model:
 
 @contextlib.contextmanager
 def _forced_backend_env(backend: str | None):
-    """Temporarily set DOICHI3D_BACKEND so default-backend primitives in the
+    """Temporarily set KYNIX3D_BACKEND so default-backend primitives in the
     model file use the requested backend. Without this, `--backend mesh`
     would silently build CAD shapes (primitives resolve the backend while
     build() runs, before the loader can impose one)."""
     if not backend or backend == "auto":
         yield
         return
-    previous = os.environ.get("DOICHI3D_BACKEND")
-    os.environ["DOICHI3D_BACKEND"] = backend
+    previous = os.environ.get("KYNIX3D_BACKEND")
+    os.environ["KYNIX3D_BACKEND"] = backend
     try:
         yield
     finally:
         if previous is None:
-            os.environ.pop("DOICHI3D_BACKEND", None)
+            os.environ.pop("KYNIX3D_BACKEND", None)
         else:
-            os.environ["DOICHI3D_BACKEND"] = previous
+            os.environ["KYNIX3D_BACKEND"] = previous
 
 
 def load_model(path: str | Path, backend: str | None = None) -> Model:

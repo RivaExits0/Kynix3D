@@ -1,17 +1,17 @@
-# Contributing to Doichi3D
+# Contributing to Kynix3D
 
-Thanks for helping improve Doichi3D — a lightweight, headless 3D modeling
+Thanks for helping improve Kynix3D — a lightweight, headless 3D modeling
 toolkit for AI coding agents and humans. This guide covers the development
 setup, tests, example previews, code style, and the branch/PR flow.
 
 ## Development environment
 
-Requirements: Python **3.10+**. Doichi3D is headless and CPU-only; no GPU,
+Requirements: Python **3.10+**. Kynix3D is headless and CPU-only; no GPU,
 display, or GUI tooling is needed. Units are millimetres everywhere.
 
 ```sh
 git clone https://github.com/RivaExits0/Doichi3D.git
-cd Doichi3D
+cd Kynix3D
 
 python3 -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
@@ -27,10 +27,10 @@ Notes:
   mesh-only install (`pip install -e ".[test]"`) works on ARM boards,
   Android/Termux, and small CI runners — CAD tests simply skip, and the
   `auto` backend falls back to `mesh`.
-- Sanity-check the install with `doichi3d doctor`; it prints the active
+- Sanity-check the install with `kynix3d model doctor`; it prints the active
   backend and whether the core dependencies are present.
-- Force a backend per shell with `DOICHI3D_BACKEND=mesh` or
-  `DOICHI3D_BACKEND=build123d`, or per command with `--backend`.
+- Force a backend per shell with `KYNIX3D_BACKEND=mesh` or
+  `KYNIX3D_BACKEND=build123d`, or per command with `--backend`.
 
 ## Running the tests
 
@@ -57,10 +57,10 @@ Before opening a PR, also smoke-test an example on the mesh backend —
 this is what CI does:
 
 ```sh
-export DOICHI3D_BACKEND=mesh
-doichi3d info examples/box_with_lid/model.py
-doichi3d validate examples/box_with_lid/model.py
-doichi3d render examples/box_with_lid/model.py -o preview.png
+export KYNIX3D_BACKEND=mesh
+kynix3d model info examples/box_with_lid/model.py
+kynix3d model validate examples/box_with_lid/model.py
+kynix3d model render examples/box_with_lid/model.py -o preview.png
 test -s preview.png
 ```
 
@@ -74,15 +74,15 @@ After changing an example model (or the renderer), regenerate its preview
 and eyeball the result:
 
 ```sh
-doichi3d render examples/<name>/model.py -o examples/<name>/preview.png
+kynix3d model render examples/<name>/model.py -o examples/<name>/preview.png
 
 # Regenerate every example preview:
 for model in examples/*/model.py; do
-  doichi3d render "$model" -o "$(dirname "$model")/preview.png"
+  kynix3d model render "$model" -o "$(dirname "$model")/preview.png"
 done
 
 # A 3x3 contact sheet while iterating:
-doichi3d views examples/<name>/model.py -o sheet.png
+kynix3d model views examples/<name>/model.py -o sheet.png
 ```
 
 Open the PNG before committing — a render that "succeeded" but shows
@@ -102,7 +102,7 @@ Match the surrounding code; there is no formatter/linter config in
   obvious.
 - State units explicitly in names and comments (`tolerance` is mm,
   `volume_mm3`, `size_mm`).
-- Raise `DoichiError` with actionable messages instead of bare exceptions:
+- Raise `KynixError` with actionable messages instead of bare exceptions:
   the CLI prints `error: ...` and exits 2, and agents/users act on the
   message. Validation failures exit 1.
 - Keep the CLI agent-friendly: short predictable subcommands, repeatable
@@ -113,7 +113,7 @@ Match the surrounding code; there is no formatter/linter config in
 - Preserve the two-backend contract: shapes from different backends cannot
   be combined; exact CAD solids may tessellate into the mesh backend, never
   the reverse. If a feature is backend-specific (e.g. fillet), fail with a
-  clear `DoichiError` on the other backend instead of silently approximating.
+  clear `KynixError` on the other backend instead of silently approximating.
 - Add or update tests with behavior changes: primitives/booleans in
   `tests/test_primitives.py`, CLI behavior in `tests/test_cli.py`, rendering
   in `tests/test_render.py`.
@@ -139,21 +139,21 @@ out of commits.
    `docs/<topic>`, or `test/<topic>`.
 2. Keep the PR focused. In the description say *what* changed and *why*,
    and list the commands you ran (`python -m pytest -q`, example
-   validate/render smoke tests, `doichi3d doctor` if you touched backends).
+   validate/render smoke tests, `kynix3d model doctor` if you touched backends).
 3. If you changed an example or the renderer, regenerate and commit the
    affected `preview.png` files and note them in the PR.
 4. CI runs a mesh job (Python 3.11/3.12, full suite + smoke test) and a
    CAD job (Python 3.12, CAD subset with `[test,cad]`). Green CI on both
    where applicable before requesting review.
 
-For bug reports, please include: `doichi3d doctor` output, the exact
-command and backend (`--backend` / `DOICHI3D_BACKEND`), and a minimal
+For bug reports, please include: `kynix3d model doctor` output, the exact
+command and backend (`--backend` / `KYNIX3D_BACKEND`), and a minimal
 `model.py` that reproduces the problem.
 
 ## Adding a new example
 
 1. Create `examples/<name>/model.py` (snake_case), starting from
-   `doichi3d new <name>` or copying `examples/box_with_lid/model.py`.
+   `kynix3d model new <name>` or copying `examples/box_with_lid/model.py`.
    The file must define `build()` returning a `Model`; open with a short
    docstring (what it is, units, key dimensions).
 2. Give every part a descriptive, unique name — names are how users and
@@ -162,21 +162,21 @@ command and backend (`--backend` / `DOICHI3D_BACKEND`), and a minimal
 3. Validate on the mesh backend, and on CAD if you have the extra:
 
    ```sh
-   doichi3d validate examples/<name>/model.py --backend mesh
-   doichi3d info examples/<name>/model.py --json
+   kynix3d model validate examples/<name>/model.py --backend mesh
+   kynix3d model info examples/<name>/model.py --json
    ```
 
 4. Render the committed preview and inspect it, then check a contact sheet
    for orientation mistakes:
 
    ```sh
-   doichi3d render examples/<name>/model.py -o examples/<name>/preview.png
-   doichi3d views examples/<name>/model.py -o sheet.png
+   kynix3d model render examples/<name>/model.py -o examples/<name>/preview.png
+   kynix3d model views examples/<name>/model.py -o sheet.png
    ```
 
 5. No registration needed: `tests/test_cli.py` discovers `examples/*/model.py`
    automatically and parametrizes validation on both backends. Add a
    dedicated test only if the example exercises a new primitive or behavior.
-6. Optionally smoke-test an export (`doichi3d export ... -o /tmp/<name>.stl`)
+6. Optionally smoke-test an export (`kynix3d model export ... -o /tmp/<name>.stl`)
    but do not commit the generated file.
 7. If the example is user-facing, list it in `README.md` / `README.tr.md`.

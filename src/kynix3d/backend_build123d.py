@@ -12,7 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .errors import DoichiError
+from .errors import KynixError
 
 Vec3 = tuple[float, float, float]
 
@@ -26,9 +26,9 @@ class Build123dBackend:
         try:
             import build123d as bd
         except ImportError as exc:  # pragma: no cover - exercised via doctor
-            raise DoichiError(
+            raise KynixError(
                 "build123d is not installed. Install it with: "
-                "pip install 'doichi3d[cad]'  (a few hundred MB, OpenCascade)"
+                "pip install 'kynix3d[cad]'  (a few hundred MB, OpenCascade)"
             ) from exc
         self.bd = bd
 
@@ -70,11 +70,11 @@ class Build123dBackend:
         bd = self.bd
         if hasattr(bd, "Torus"):
             return bd.Torus(major_radius, minor_radius)
-        raise DoichiError("this build123d version has no Torus primitive; use the mesh backend")
+        raise KynixError("this build123d version has no Torus primitive; use the mesh backend")
 
     def extrude_polygon(self, points: list[tuple[float, float]], height: float) -> Any:
         if len(points) < 3:
-            raise DoichiError("extrude_polygon needs at least 3 points")
+            raise KynixError("extrude_polygon needs at least 3 points")
         bd = self.bd
         errors: list[str] = []
         # Preferred: builder API (stable across recent releases).
@@ -101,7 +101,7 @@ class Build123dBackend:
                 return bd.Solid.extrude_linear(wire, bd.Vector(0, 0, height))
         except Exception as exc:
             errors.append(f"low-level: {exc}")
-        raise DoichiError(
+        raise KynixError(
             "extrude_polygon failed in build123d (" + "; ".join(errors) + ")"
         )
 
@@ -115,7 +115,7 @@ class Build123dBackend:
         try:
             return obj.moved(bd.Location(offset))
         except Exception as exc:
-            raise DoichiError(f"translate failed in build123d: {exc}") from exc
+            raise KynixError(f"translate failed in build123d: {exc}") from exc
 
     def rotate(self, obj: Any, axis: Vec3, angle_deg: float) -> Any:
         bd = self.bd
@@ -144,10 +144,10 @@ class Build123dBackend:
                     return make() * obj
                 except Exception as exc:  # try the next spelling
                     last_error = exc
-            raise DoichiError(
+            raise KynixError(
                 f"rotation failed in build123d: {last_error}"
             ) from last_error
-        raise DoichiError(
+        raise KynixError(
             "arbitrary-axis rotation is not available in this build123d "
             "version; rotate around 'X', 'Y' or 'Z' instead"
         )
@@ -166,7 +166,7 @@ class Build123dBackend:
         try:
             return getattr(a, method)(b)
         except Exception as exc:
-            raise DoichiError(
+            raise KynixError(
                 f"build123d boolean '{op}' failed: {error or exc}"
             ) from exc
 
@@ -183,12 +183,12 @@ class Build123dBackend:
     def _edges(self, obj: Any):
         edges = obj.edges()
         if len(edges) == 0:
-            raise DoichiError("shape has no edges to fillet/chamfer")
+            raise KynixError("shape has no edges to fillet/chamfer")
         return edges
 
     def scale(self, obj: Any, factor: float) -> Any:
         if factor <= 0:
-            raise DoichiError("scale factor must be > 0")
+            raise KynixError("scale factor must be > 0")
         bd = self.bd
         try:
             return obj.scaled(factor)
@@ -203,26 +203,26 @@ class Build123dBackend:
         except Exception:
             pass
         # Last resort: scale via transform matrix is complex; try direct
-        raise DoichiError("scale not supported in this build123d version")
+        raise KynixError("scale not supported in this build123d version")
 
     def fillet(self, obj, radius: float):
         if radius <= 0:
-            raise DoichiError("fillet radius must be > 0")
+            raise KynixError("fillet radius must be > 0")
         try:
             return self.bd.fillet(self._edges(obj), radius=radius)
         except Exception as exc:
-            raise DoichiError(
+            raise KynixError(
                 f"fillet(radius={radius}) failed ({exc}). Try a smaller radius; "
                 "v0.1 fillets all edges."
             ) from exc
 
     def chamfer(self, obj, length: float):
         if length <= 0:
-            raise DoichiError("chamfer length must be > 0")
+            raise KynixError("chamfer length must be > 0")
         try:
             return self.bd.chamfer(self._edges(obj), length=length)
         except Exception as exc:
-            raise DoichiError(
+            raise KynixError(
                 f"chamfer(length={length}) failed ({exc}). Try a smaller length; "
                 "v0.1 chamfers all edges."
             ) from exc
@@ -262,7 +262,7 @@ class Build123dBackend:
 
                 export_step = exporters3d.export_step
             except Exception as exc:
-                raise DoichiError("this build123d version cannot export STEP") from exc
+                raise KynixError("this build123d version cannot export STEP") from exc
         if len(objects) == 1:
             export_step(objects[0], str(path))
             return
@@ -277,5 +277,5 @@ class Build123dBackend:
             except Exception as exc:
                 last_error = exc
         if compound is None:
-            raise DoichiError(f"could not build a compound for STEP export: {last_error}")
+            raise KynixError(f"could not build a compound for STEP export: {last_error}")
         export_step(compound, str(path))

@@ -8,16 +8,98 @@ the operation log up to ``history_index``. Units are always millimetres.
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
 from .backends import get_backend, requested_backend
-from .errors import DoichiError
+from .errors import KynixError
 
 SCENE_VERSION = "0.2.0"
 UNITS = "mm"
 SCENE_FILE = "scene.json"
+
+_PRIMITIVES = {"cube", "box", "cylinder", "sphere", "cone", "torus",
+               "polygon", "wedge", "pipe"}
+
+# Required fields per operation kind (operation-log schema).
+_OP_REQUIRED: dict[str, tuple[str, ...]] = {
+    "add": ("name", "primitive"),
+    "subtract": ("target", "tool"),
+    "union": ("target", "tool"),
+    "intersect": ("target", "tool"),
+    "move": ("name", "by"),
+    "rotate": ("name", "deg"),
+    "scale": ("name", "factor"),
+    "rename": ("old", "new"),
+    "duplicate": ("old", "new"),
+    "delete": ("name",),
+    "color": ("name",),
+}
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def validate_operations(operations: Any) -> None:
+    """Validate the operation log schema; raise KynixError on the first bad op.
+
+    This runs on both load and save so a corrupt or hand-edited scene.json
+    fails with an actionable message instead of a bare KeyError deep inside
+    shape replay.
+    """
+    if not isinstance(operations, list):
+        raise KynixError("scene operations must be a list")
+    for i, op in enumerate(operations):
+        where = f"operation [{i}]"
+        if not isinstance(op, dict):
+            raise KynixError(f"{where}: expected an object, got {type(op).__name__}")
+        kind = op.get("op")
+        if kind not in _OP_REQUIRED:
+            raise KynixError(
+                f"{where}: unknown op {kind!r}; expected one of {sorted(_OP_REQUIRED)}"
+            )
+        where = f"{where} ({kind})"
+        for field in _OP_REQUIRED[kind]:
+            if field not in op:
+                raise KynixError(f"{where}: missing required field {field!r}")
+        if kind == "add":
+            if not isinstance(op["name"], str) or not op["name"].strip():
+                raise KynixError(f"{where}: 'name' must be a non-empty string")
+            if op["primitive"] not in _PRIMITIVES:
+                raise KynixError(
+                    f"{where}: unknown primitive {op['primitive']!r}; "
+                    f"use one of {sorted(_PRIMITIVES)}"
+                )
+            if "params" in op and not isinstance(op["params"], dict):
+                raise KynixError(f"{where}: 'params' must be an object")
+        elif kind in ("subtract", "union", "intersect"):
+            for field in ("target", "tool"):
+                if not isinstance(op[field], str) or not op[field]:
+                    raise KynixError(f"{where}: {field!r} must be a part name string")
+        elif kind in ("rename", "duplicate"):
+            for field in ("old", "new"):
+                if not isinstance(op[field], str) or not op[field]:
+                    raise KynixError(f"{where}: {field!r} must be a part name string")
+        elif kind == "move":
+            by = op["by"]
+            if (not isinstance(by, (list, tuple)) or len(by) != 3
+                    or not all(_is_number(v) for v in by)):
+                raise KynixError(f"{where}: 'by' must be [x, y, z] numbers")
+        elif kind == "rotate":
+            if not _is_number(op["deg"]):
+                raise KynixError(f"{where}: 'deg' must be a number")
+            if "axis" in op and not isinstance(op["axis"], str):
+                raise KynixError(f"{where}: 'axis' must be a string like 'Z'")
+        elif kind == "scale":
+            if not _is_number(op["factor"]) or float(op["factor"]) <= 0:
+                raise KynixError(f"{where}: 'factor' must be a number > 0")
+        else:  # delete / color
+            if not isinstance(op["name"], str) or not op["name"]:
+                raise KynixError(f"{where}: 'name' must be a part name string")
 
 
 @dataclass
@@ -52,21 +134,27 @@ class Scene:
         self.parts: dict[str, PartDef] = {}
         self.operations: list[dict] = []
         self.history_index: int = 0
+        # Monotonic save counter persisted in scene.json; bumped by save().
+        self.revision: int = 0
+
+    @property
+    def scene_revision(self) -> int:
+        return self.revision
 
     # -- persistence -------------------------------------------------------
     @classmethod
     def load(cls, path: str | Path) -> Scene:
         p = Path(path)
         if not p.is_file():
-            raise DoichiError(f"scene file not found: {p}")
+            raise KynixError(f"scene file not found: {p}")
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
-            raise DoichiError(f"corrupted scene file {p}: {exc}") from exc
+            raise KynixError(f"corrupted scene file {p}: {exc}") from exc
         if not isinstance(data, dict):
-            raise DoichiError(f"corrupted scene file {p}: not a JSON object")
+            raise KynixError(f"corrupted scene file {p}: not a JSON object")
         if data.get("units", UNITS) != UNITS:
-            raise DoichiError(f"scene {p} has unsupported units {data.get('units')!r}; expected 'mm'")
+            raise KynixError(f"scene {p} has unsupported units {data.get('units')!r}; expected 'mm'")
         scene = cls(name=data.get("name", p.stem), backend=data.get("backend") or "auto")
         scene.units = data.get("units", UNITS)
         scene.version = data.get("version", SCENE_VERSION)
@@ -84,7 +172,15 @@ class Scene:
             )
         scene.operations = data.get("operations", []) or []
         if not isinstance(scene.operations, list):
-            raise DoichiError(f"corrupted scene file {p}: operations must be a list")
+            raise KynixError(f"corrupted scene file {p}: operations must be a list")
+        try:
+            validate_operations(scene.operations)
+        except KynixError as exc:
+            raise KynixError(f"corrupted scene file {p}: {exc}") from exc
+        try:
+            scene.revision = int(data.get("revision", 0))
+        except (TypeError, ValueError):
+            scene.revision = 0
         hi = data.get("history_index", len(scene.operations))
         try:
             scene.history_index = int(hi)
@@ -95,19 +191,42 @@ class Scene:
         return scene
 
     def save(self, path: str | Path) -> None:
+        """Atomically write scene.json (temp file in same dir + os.replace).
+
+        Increments ``revision`` first, so every persisted state has a unique,
+        monotonic revision agents/tools can use for cache keys and checks.
+        """
+        validate_operations(self.operations)
         p = Path(path)
         p.parent.mkdir(parents=True, exist_ok=True)
         self.rebuild_parts()
+        self.revision += 1
         data = {
             "name": self.name,
             "units": self.units,
             "backend": self.backend,
             "version": self.version,
+            "revision": self.revision,
             "parts": {k: asdict(v) for k, v in self.parts.items()},
             "operations": self.operations,
             "history_index": self.history_index,
         }
-        p.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        payload = json.dumps(data, indent=2)
+        fd, tmp_name = tempfile.mkstemp(
+            dir=str(p.parent), prefix=f".{p.name}.", suffix=".tmp"
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(payload)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_name, p)
+        except BaseException:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
 
     # -- part tracking -----------------------------------------------------
     def rebuild_parts(self) -> None:
@@ -156,7 +275,7 @@ class Scene:
 
     def part_def(self, name: str) -> PartDef:
         if name not in self.parts:
-            raise DoichiError(f"unknown part {name!r}; existing parts: {self.part_names()}")
+            raise KynixError(f"unknown part {name!r}; existing parts: {self.part_names()}")
         return self.parts[name]
 
     # -- shape reconstruction ---------------------------------------------
@@ -176,9 +295,9 @@ class Scene:
                 target = op["target"]
                 tool = op["tool"]
                 if target not in shapes:
-                    raise DoichiError(f"unknown part {target!r}; existing parts: {list(shapes)}")
+                    raise KynixError(f"unknown part {target!r}; existing parts: {list(shapes)}")
                 if tool not in shapes:
-                    raise DoichiError(f"unknown part {tool!r}; existing parts: {list(shapes)}")
+                    raise KynixError(f"unknown part {tool!r}; existing parts: {list(shapes)}")
                 a, b = shapes[target], shapes[tool]
                 if kind == "subtract":
                     shapes[target] = a.cut(b)
@@ -190,13 +309,13 @@ class Scene:
             elif kind == "move":
                 name = op["name"]
                 if name not in shapes:
-                    raise DoichiError(f"unknown part {name!r}; existing parts: {list(shapes)}")
+                    raise KynixError(f"unknown part {name!r}; existing parts: {list(shapes)}")
                 by = tuple(float(v) for v in (op.get("by") or (0, 0, 0)))
                 shapes[name] = shapes[name].translate(by)
             elif kind == "rotate":
                 name = op["name"]
                 if name not in shapes:
-                    raise DoichiError(f"unknown part {name!r}; existing parts: {list(shapes)}")
+                    raise KynixError(f"unknown part {name!r}; existing parts: {list(shapes)}")
                 axis = op.get("axis", "Z")
                 deg = float(op.get("deg", 0))
                 pivot = op.get("pivot")
@@ -219,7 +338,7 @@ class Scene:
             elif kind == "scale":
                 name = op["name"]
                 if name not in shapes:
-                    raise DoichiError(f"unknown part {name!r}; existing parts: {list(shapes)}")
+                    raise KynixError(f"unknown part {name!r}; existing parts: {list(shapes)}")
                 factor = float(op.get("factor", 1))
                 pivot = op.get("pivot")
                 shape = shapes[name]
@@ -288,7 +407,7 @@ class Scene:
 
 
 def _unknown(name: str, shapes: dict) -> None:
-    raise DoichiError(f"unknown part {name!r}; existing parts: {list(shapes)}")
+    raise KynixError(f"unknown part {name!r}; existing parts: {list(shapes)}")
 
 
 def _make_primitive(be: Any, prim: str, params: dict) -> "Shape":
@@ -362,4 +481,4 @@ def _make_primitive(be: Any, prim: str, params: dict) -> "Shape":
         elif isinstance(axis, str) and axis.upper() == "Y":
             tube = tube.rotate("X", -90)
         return tube.translate(at)
-    raise DoichiError(f"unknown primitive {prim!r}")
+    raise KynixError(f"unknown primitive {prim!r}")

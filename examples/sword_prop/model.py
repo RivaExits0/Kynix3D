@@ -6,7 +6,7 @@ shallow fuller groove, a crossguard, a wrapped grip and a round pommel.
 The blade lies along +X so it renders nicely in iso view.
 """
 
-from doichi3d import Model, box, cylinder, extrude_polygon, sphere, torus
+from kynix3d import Model, box, cylinder, extrude_polygon, sphere, torus
 
 
 def build() -> Model:

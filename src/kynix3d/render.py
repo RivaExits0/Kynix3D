@@ -20,7 +20,7 @@ from typing import Any
 import numpy as np
 from PIL import Image
 
-from .errors import DoichiError
+from .errors import KynixError
 from .model import Model, Part
 from .rasterizer import render_scene, DEFAULT_LIGHTS, AMBIENT, Light
 
@@ -43,7 +43,7 @@ ClipSpec = tuple[int, str, float]
 def parse_clip(text: str) -> ClipSpec:
     match = re.fullmatch(r"\s*([xyzXYZ])\s*(<=|>=|<|>|=)\s*(-?[\d.]+)\s*", text)
     if not match:
-        raise DoichiError(
+        raise KynixError(
             f"cannot parse clip {text!r}; use e.g. --clip z<12 or --clip x>=0"
         )
     axis = "xyz".index(match.group(1).lower())
@@ -61,7 +61,7 @@ def parse_highlight(model: Model, specs: list[str] | None) -> dict[str, str | No
             import matplotlib.colors as mcolors
 
             if not mcolors.is_color_like(color):
-                raise DoichiError(
+                raise KynixError(
                     f"highlight color {color!r} for part {name!r} is not a color"
                 )
         result[name.strip()] = color
@@ -79,7 +79,7 @@ def select_parts(model: Model, only: list[str] | None,
     hidden = set(hide or [])
     chosen = [p for p in chosen if p.name not in hidden]
     if not chosen:
-        raise DoichiError(
+        raise KynixError(
             "nothing to render: --only/--hide filtered out every part "
             f"(parts: {model.names})"
         )
@@ -89,26 +89,6 @@ def select_parts(model: Model, only: list[str] | None,
 def _clipped_mesh(mesh, clip: ClipSpec | None):
     from .rasterizer import _clipped_mesh_fallback
     return _clipped_mesh_fallback(mesh, clip)
-
-
-def _slice_mesh(mesh, clip: ClipSpec | None):
-    """Real boolean section cut with capped face (not dropped triangles)."""
-    if clip is None:
-        return mesh
-    axis, op, value = clip
-    normal = [0.0, 0.0, 0.0]
-    normal[axis] = 1.0 if op == "<=" else -1.0
-    origin = [0.0, 0.0, 0.0]
-    origin[axis] = value
-    try:
-        out = mesh.slice_plane(plane_origin=origin, plane_normal=normal, cap=True)
-        if out is None or len(getattr(out, "faces", [])) == 0:
-            raise DoichiError("empty")
-        return out
-    except Exception:
-        # Fall back to centroid clipping if slice_plane fails
-        from .rasterizer import _clipped_mesh_fallback
-        return _clipped_mesh_fallback(mesh, clip)
 
 
 def _build_meshes(model: Model, only, hide, highlight: dict[str, str | None],
@@ -186,7 +166,7 @@ def render_model(model: Model, output: str | Path, *, view: str = "iso",
                        "name": m["name"]})
 
     if not meshes:
-        raise DoichiError(
+        raise KynixError(
             "clip removes every face of the selected parts; "
             "move the clip value or flip the comparison"
         )
@@ -210,7 +190,9 @@ def render_model(model: Model, output: str | Path, *, view: str = "iso",
         view_dist /= float(zoom)
 
     cam_pos = _camera_pos(e, a, center, view_dist)
-    up = np.array([0.0, 0.0, 1.0])
+    # At (near-)vertical elevations the +Z up vector is parallel to the view
+    # direction and _look_at degenerates; use +Y as up for top/bottom views.
+    up = np.array([0.0, 1.0, 0.0]) if abs(e) > 80 else np.array([0.0, 0.0, 1.0])
 
     img = render_scene(
         meshes, size[0], size[1],
@@ -261,7 +243,7 @@ def contact_sheet(model: Model, output: str | Path, *,
     highlight = highlight or {}
     meshes = _build_meshes(model, only, hide, highlight, tolerance)
     if not meshes:
-        raise DoichiError("nothing to render: no parts")
+        raise KynixError("nothing to render: no parts")
 
     all_verts = np.vstack([m["vertices"] for m in meshes])
     lo = all_verts.min(axis=0)
@@ -320,11 +302,12 @@ def contact_sheet(model: Model, output: str | Path, *,
             vdist = pext * 2.5
             cam_pos = _camera_pos(elev, azim, pc, vdist)
 
+            panel_up = (0.0, 1.0, 0.0) if abs(elev) > 80 else (0.0, 0.0, 1.0)
             img = render_scene(
                 panel_meshes, pw, ph,
                 camera_pos=tuple(cam_pos),
                 camera_target=tuple(pc),
-                camera_up=(0.0, 0.0, 1.0),
+                camera_up=panel_up,
                 lights=DEFAULT_LIGHTS,
                 show_ground=True,
                 show_axes=True,
@@ -355,7 +338,7 @@ def _resolve_view(view: str, elev: float | None, azim: float | None) -> tuple[fl
     if view in VIEWS:
         base_elev, base_azim = VIEWS[view]
     elif elev is None and azim is None:
-        raise DoichiError(
+        raise KynixError(
             f"unknown view {view!r}; use one of {sorted(VIEWS)} or pass --az/--el"
         )
     else:

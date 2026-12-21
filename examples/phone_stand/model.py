@@ -4,7 +4,7 @@ Units: millimetres. The stand has a broad base, a tilted back support,
 a front retaining lip, and a cable pass-through notch.
 """
 
-from doichi3d import Model, box, cylinder
+from kynix3d import Model, box, cylinder
 
 
 def build() -> Model:

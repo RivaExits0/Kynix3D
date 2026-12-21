@@ -12,7 +12,7 @@ from typing import Any
 import numpy as np
 import trimesh
 
-from .errors import DoichiError
+from .errors import KynixError
 
 Vec3 = tuple[float, float, float]
 
@@ -22,10 +22,10 @@ def _mesh(obj: Any) -> trimesh.Trimesh:
     if isinstance(obj, trimesh.Scene):
         meshes = list(obj.geometry.values())
         if not meshes:
-            raise DoichiError("boolean operation produced no geometry (empty result)")
+            raise KynixError("boolean operation produced no geometry (empty result)")
         obj = trimesh.util.concatenate(meshes) if len(meshes) > 1 else meshes[0]
     if not isinstance(obj, trimesh.Trimesh):
-        raise DoichiError(f"boolean operation returned unexpected type: {type(obj).__name__}")
+        raise KynixError(f"boolean operation returned unexpected type: {type(obj).__name__}")
     return obj
 
 
@@ -93,11 +93,11 @@ class MeshBackend:
         try:
             from shapely.geometry import Polygon
         except ImportError as exc:  # pragma: no cover
-            raise DoichiError(
-                "extrude_polygon needs shapely: pip install doichi3d"
+            raise KynixError(
+                "extrude_polygon needs shapely: pip install kynix3d"
             ) from exc
         if len(points) < 3:
-            raise DoichiError("extrude_polygon needs at least 3 points")
+            raise KynixError("extrude_polygon needs at least 3 points")
         return trimesh.creation.extrude_polygon(Polygon(points), height=height)
 
     # -- transforms ---------------------------------------------------------
@@ -122,7 +122,7 @@ class MeshBackend:
         try:
             return _mesh(func([a, b], engine="manifold", check_volume=False))
         except Exception as exc:
-            raise DoichiError(
+            raise KynixError(
                 f"mesh boolean '{op}' failed ({exc}). "
                 "Is manifold3d installed? pip install manifold3d"
             ) from exc
@@ -142,17 +142,17 @@ class MeshBackend:
         return out
 
     def fillet(self, obj, radius):
-        raise DoichiError(
+        raise KynixError(
             "fillet is not available in the mesh backend. "
-            "Install the CAD backend (pip install 'doichi3d[cad]') or set "
-            "DOICHI3D_BACKEND=build123d."
+            "Install the CAD backend (pip install 'kynix3d[cad]') or set "
+            "KYNIX3D_BACKEND=build123d."
         )
 
     def chamfer(self, obj, length):
-        raise DoichiError(
+        raise KynixError(
             "chamfer is not available in the mesh backend. "
-            "Install the CAD backend (pip install 'doichi3d[cad]') or set "
-            "DOICHI3D_BACKEND=build123d."
+            "Install the CAD backend (pip install 'kynix3d[cad]') or set "
+            "KYNIX3D_BACKEND=build123d."
         )
 
     # -- queries ------------------------------------------------------------

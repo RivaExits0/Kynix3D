@@ -7,7 +7,7 @@ skirt, protruding 2 mm, never reaching the inner wall at r=18),
 rotated around Z every 15 degrees and unioned into the cap itself.
 """
 
-from doichi3d import Model, cylinder, box
+from kynix3d import Model, cylinder, box
 
 
 def build() -> Model:

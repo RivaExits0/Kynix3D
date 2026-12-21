@@ -1,10 +1,10 @@
 """Simple generic car model. Units: mm.
 
 A chassis, cabin, hood, trunk and four wheels. Purely mechanical,
-non-branded display model for Doichi3D testing.
+non-branded display model for Kynix3D testing.
 """
 
-from doichi3d import Model, box, cylinder
+from kynix3d import Model, box, cylinder
 
 
 def build() -> Model:

@@ -32,10 +32,10 @@ Tüm birimler **mm**.
 
 ```bash
 cd examples/hinge
-doichi3d render model.py -o preview.png
-doichi3d views model.py -o sheet.png
-doichi3d validate model.py
-doichi3d export model.py -o hinge.stl
+kynix3d render model.py -o preview.png
+kynix3d views model.py -o sheet.png
+kynix3d validate model.py
+kynix3d export model.py -o hinge.stl
 ```
 
 ## Kurcalanabilecek Parametreler

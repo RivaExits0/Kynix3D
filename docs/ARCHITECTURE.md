@@ -1,6 +1,6 @@
-# Doichi3D mimarisi (v0.1.0)
+# Kynix3D mimarisi (v0.2.0)
 
-Doichi3D, AI ajanlarının kullanacağı **başsız (headless), GUI'siz, GPU'suz**
+Kynix3D, AI ajanlarının kullanacağı **başsız (headless), GUI'siz, GPU'suz**
 bir 3B modelleme toolkit'idir. Kullanıcı bir Python dosyasında `build()`
 fonksiyonunu yazar; bu fonksiyon primitiflerden ve boolean işlemlerden
 oluşturulmuş, **isimlendirilmiş parçalardan** oluşan bir `Model` döndürür.
@@ -11,43 +11,59 @@ Mimarinin merkezinde tek bir fikir vardır: **kullanıcı modeli ile geometri
 motoru arasında ince bir soyutlama katmanı** (`shapes.Shape` + `Backend`)
 bulunur. Aynı `model.py` dosyası, kurulu motora göre ya *exact* CAD
 katılarıyla (build123d/OpenCascade) ya da *tessellated* ağlarla
-(trimesh/manifold3d) çalışır. Bu doküman, anlatımı `src/doichi3d/` altındaki
+(trimesh/manifold3d) çalışır. Bu doküman, anlatımı `src/kynix3d/` altındaki
 kodla birebir tutmak için yazılmıştır; kod ile doküman çelişirse kod esastır.
 
 Paket düzeni:
 
 ```text
-src/doichi3d/
+src/kynix3d/
   __init__.py            halka açık API (re-export)
-  cli.py                 `doichi3d` komut satırı (pyproject [project.scripts])
+  cli.py                 sahne-editör CLI'ı (create/add/check/screenshot/…)
+  model_cli.py           `kynix3d model …` komutları (model.py iş akışı)
+  commands.py            sahne komutları (işlem günlüğü uygulamaları)
+  scene.py               scene.json: atomik kayıt, revision, şema doğrulama, replay
+  workspace.py           çalışma alanı projeleri (isim doğrulama + containment)
+  agent_workspace.py     ajan dosya erişimi: etag, atomik yazma, birebir düzenleme
+  mcp_server.py          MCP araçları + içerik-hash'li render önbelleği ([mcp] extra)
   loader.py              model.py dosyasını içe aktarma
   model.py               Model / Part (isimlendirilmiş parçalar)
   shapes.py              Shape + primitifler (box, cylinder, ...)
   backends.py            backend seçimi + önbellek
   backend_build123d.py   exact CAD backend'i (OpenCascade)
   backend_mesh.py        hafif mesh backend'i (trimesh + manifold3d)
-  render.py              matplotlib (Agg) ile başsız PNG render
+  rasterizer.py          CPU z-buffer rasterizörü (gölgeli PNG)
+  render.py              başsız PNG render + 3x3 contact sheet
   validate.py            sayısal doğrulama raporu
-  export.py              STL / STEP / GLB / OBJ dışa aktarımı
-  errors.py              tek hata tipi: DoichiError
+  export.py              STL / STEP / GLB / OBJ / 3MF dışa aktarımı
+  server.py              tarayıcı görüntüleyici sunucusu (SSE)
+  errors.py              tek hata tipi: KynixError
 ```
 
 ## 1. Modül haritası
 
 | Dosya | Sorumluluk | Öne çıkan semboller / bağımlılık |
 |---|---|---|
-| `__init__.py` | Paketin halka açık yüzeyi. `Model`, `Part`, `Shape`, primitifler, `get_backend`, `default_backend_name`, `DoichiError` ve `__version__ = "0.1.0"` değerlerini re-export eder. Backend uygulamalarının kendileri buradan içe aktarılmaz (ağır bağımlılıklar lazily yüklenir). | `__all__` |
-| `errors.py` | Tek ve yaprak (leaf) modül: hiçbir şey içe aktarmaz. Beklenebilen, kullanıcı/düzeltebilir her hata tek tip üzerinden yükseltilir; CLI bunları tek satır `error: ...` olarak basar. | `DoichiError` |
+| `__init__.py` | Paketin halka açık yüzeyi. `Model`, `Part`, `Shape`, primitifler, `get_backend`, `default_backend_name`, `KynixError` ve `__version__ = "0.2.0"` değerlerini re-export eder. Backend uygulamalarının kendileri buradan içe aktarılmaz (ağır bağımlılıklar lazily yüklenir). | `__all__` |
+| `errors.py` | Tek ve yaprak (leaf) modül: hiçbir şey içe aktarmaz. Beklenebilen, kullanıcı/düzeltebilir her hata tek tip üzerinden yükseltilir; CLI bunları tek satır `error: ...` olarak basar. | `KynixError` |
 | `backends.py` | Backend *seçimi* ve süreç içi önbellek. İstenen ismi çözer (bkz. §2.3), istenen backend'in sınıfını lazily kurar ve aynı örnekten önbelleğe alır. | `requested_backend()`, `get_backend()`, `default_backend_name()`, `_build123d_available()` |
 | `shapes.py` | Geometri katmanının kullanıcıya görünen kısmı. `Shape` sarmalayıcısı native nesne + backend referansı taşır; primitif fonksiyonları backend'e delege eder, `at=`/`axis=` yerleşimini uygular, operatör sözdizimini (`+`, `-`, `&`, `\|`) sağlar. | `Shape`, `box`, `cylinder`, `sphere`, `cone`, `torus`, `extrude_polygon`, `_finish`, `_axis_vector` |
 | `model.py` | İsimlendirilmiş parçalar kabı. Ekleme sırası korunur; isimlerin benzersizliği/boş olmaması, tek-backend kuralı ve mm zorunluluğu burada denetlenir. Parça renk paleti buradadır. | `Model`, `Part`, `PALETTE`, `Model.add/part/remove`, `bbox`, `volume_mm3`, `fused()`, `to_meshes()`, `to_scene()` |
-| `loader.py` | `model.py` dosyasını `importlib.util` ile dinamik olarak yükler ve `build()/create()/make()` (veya modül düzeyi `model`/`MODEL`, ya da tek `Shape` döndüren çağrılabilir) üzerinden bir `Model` elde eder. `--backend` isteğini, model çalışırken `DOICHI3D_BACKEND`'i geçici ayarlayarak varsayılan-backend primitiflerine dayatır. Model dosyasının kendi hatalarını `DoichiError`'a sarar. | `load_model()`, `_load_model_inner()`, `_forced_backend_env()`, `_load_module()`, `_call_builder()` |
+| `loader.py` | `model.py` dosyasını `importlib.util` ile dinamik olarak yükler ve `build()/create()/make()` (veya modül düzeyi `model`/`MODEL`, ya da tek `Shape` döndüren çağrılabilir) üzerinden bir `Model` elde eder. `--backend` isteğini, model çalışırken `KYNIX3D_BACKEND`'i geçici ayarlayarak varsayılan-backend primitiflerine dayatır. Model dosyasının kendi hatalarını `KynixError`'a sarar. | `load_model()`, `_load_model_inner()`, `_forced_backend_env()`, `_load_module()`, `_call_builder()` |
 | `backend_build123d.py` | Exact CAD backend'i. build123d/OpenCascade katılarını üretir; sürümler arası API farklarını dener/geri düşer; fillet/chamfer ve STEP yalnızca buradadır. | `Build123dBackend` (`name="build123d"`, `supports_step/supports_fillet=True`) |
-| `backend_mesh.py` | Hafif backend. Native nesne bir `trimesh.Trimesh`'tir; boolean'lar manifold3d motoruyla trimesh üzerinden yapılır. STEP/fillet burada bilinçli olarak `DoichiError` fırlatır. | `MeshBackend` (`name="mesh"`, `supports_step/supports_fillet=False`), `_frustum` |
-| `render.py` | Başsız render. matplotlib'in `Agg` backendiyle (pyplot içe aktarımından *önce* zorlanır) parçaları tessellate edip ortografik projeksiyon + global depth-sort ile 2B `PolyCollection`'a çizer (büyük üçgenler önce `_subdivide` ile küçültülür; mplot3d'nin depth-sort'u büyük düz yüzlerde yanlış üçgeni üste çıkardığı için özel painter yazıldı); isimli görünümler, clip önizleme, bbox ve 3x3 contact sheet buradadır. | `VIEWS`, `render_model()`, `contact_sheet()`, `parse_clip()`, `parse_highlight()`, `select_parts()`, `_camera_basis()`, `_subdivide()`, `_draw_panel()` |
+| `backend_mesh.py` | Hafif backend. Native nesne bir `trimesh.Trimesh`'tir; boolean'lar manifold3d motoruyla trimesh üzerinden yapılır. STEP/fillet burada bilinçli olarak `KynixError` fırlatır. | `MeshBackend` (`name="mesh"`, `supports_step/supports_fillet=False`), `_frustum` |
+| `rasterizer.py` | CPU z-buffer rasterizörü: perspektif yerine ortografik projeksiyon, barycentric interpolasyon, derinlik testli kenar çizgileri, kamera-uzayı ışıkları. | `render_scene()`, `_rasterize_triangles()` |
+| `render.py` | Başsız render: parçaları tessellate edip rasterizer'a besler; isimli görünümler, gerçek boolean kesitli `--clip`, bbox ve 3x3 contact sheet buradadır. | `VIEWS`, `render_model()`, `contact_sheet()`, `parse_clip()`, `parse_highlight()`, `select_parts()` |
 | `validate.py` | Sayısal doğrulama. Her parçayı tessellate eder, watertight/winding/hacim/boyut hataları ile ince-özellik ve örtüşme uyarıları üretir; JSON'a uygun rapor dict'i döndürür. | `validate_model()`, `THIN_MM = 0.8` |
 | `export.py` | Biçim/mode çözümleme: uzantı + `--format` tutarlılığı, assembly/fused/per-part modları, STEP gate'i (`supports_step`). | `export_model()`, `_resolve_format()`, `_export_shapes()` |
-| `cli.py` | `doichi3d` giriş noktası (`pyproject.toml`'deki `[project.scripts] doichi3d = "doichi3d.cli:main"`). `argparse` alt komutları, ortak bayraklar, `new` şablonu, çıkış kodu semantiği. Ağır modüller (`render`, `validate`, `export`, `loader`) komut fonksiyonlarının *içinde* içe aktarılır. | `main()`, `build_parser()`, `cmd_new/build/info/validate/render/views/export/doctor` |
+| `cli.py` | `kynix3d` giriş noktası (`pyproject.toml`'deki `[project.scripts] kynix3d = "kynix3d.cli:main"`). Sahne-editör alt komutları + `model` alt uzayı; çıkış kodu semantiği. Ağır modüller komut fonksiyonlarının *içinde* içe aktarılır. | `main()`, `build_parser()` |
+| `model_cli.py` | `kynix3d model new/render/views/validate/info/build/export/doctor` — model.py betik iş akışı. | `cmd_model_*` |
+| `scene.py` | `scene.json` kalıcılığı: işlem günlüğü replay'i, atomik kayıt (temp+`os.replace`), monoton `revision`, `validate_operations()` şema denetimi. | `Scene`, `validate_operations()` |
+| `commands.py` | Sahne komut uygulamaları; her komut scene.json okur, işler, atomik yazar. | `cmd_*`, `_build_all` (Scene'e delege) |
+| `workspace.py` | Proje klasörleri + aktif proje; isim doğrulama ve containment tüm işlemlerde. | `create_project()`, `_project_dir()` |
+| `agent_workspace.py` | Ajanlara sınırlı dosya erişimi: göreli yol zorunluluğu, traversal/symlink reddi, `sha256:` etag + `expected_etag`, atomik yazma, birebir snippet edit, boyut sınırı. MCP'siz çalışır. | `AgentWorkspace`, `AgentWorkspaceError` |
+| `mcp_server.py` | MCP sunucusu: saf helper'lar + ince FastMCP/MCPServer adaptörü (SDK v1/v2 uyumlu, lazy import). Render cache anahtarı sahne içerik hash'i + parametrelerdir. | `create_server()`, `RenderCache`, `*_scene` helper'ları |
+| `server.py` | Tarayıcı görüntüleyici: HTTP API + SSE; proje adı traversal denetimi burada da uygulanır. | `start_server()` |
 
 Bağımlılık yönü (yukarıdan aşağıya; döngüleri önlemek için backend
 uygulamaları ve render/validate/export modülleri ancak ihtiyaç duyulunca
@@ -67,11 +83,13 @@ Notlar:
 
 - `pyproject.toml`: çekirdek bağımlılıklar `numpy`, `trimesh`,
   `manifold3d`, `shapely`, `matplotlib`, `pillow`. `build123d` yalnızca
-  opsiyonel `[cad]` extra'sıdır. Paket `setuptools` ile `src/` altından
+  opsiyonel `[cad]` extra'sıdır; MCP SDK da opsiyonel `[mcp]` extra'sıdır
+  (çekirdek import/CLI ondan bağımsızdır). Paket `setuptools` ile `src/` altından
   bulunur; `requires-python = ">=3.10"`.
 - `cli.build_parser()` argüman ayrıştırıcısını kurarken `render.VIEWS`'u
   içe aktarır; dolayısıyla CLI yardım yolu bile matplotlib'i yükler. Öte
-  yandan `new`/`doctor` yolları geometri hesaplamaz.
+  yandan `create`/`model doctor` yolları geometri hesaplamaz,
+  `mcp_server` modülü MCP SDK'yı ancak `create_server()` çağrılınca yükler.
 
 ## 2. Backend soyutlama şeması
 
@@ -146,7 +164,7 @@ sınıfının ortak imzasından oluşan örtük (duck-typed) bir sözleşmedir.
 | Transform | `translate` | `translate(obj, offset: Vec3)` | Yeni native nesne döndürür. |
 | | `rotate` | `rotate(obj, axis: Vec3, angle_deg)` | Eksen **orijinden** geçer (bkz. §5.3), merkezden değil. |
 | Boolean | `union`, `cut`, `intersect` | `<op>(a, b)` | İki native nesneyi birleştirir. |
-| Kenar yumuşatma | `fillet`, `chamfer` | `fillet(obj, radius)`, `chamfer(obj, length)` | build123d: **tüm** kenarlar. mesh: `DoichiError`. |
+| Kenar yumuşatma | `fillet`, `chamfer` | `fillet(obj, radius)`, `chamfer(obj, length)` | build123d: **tüm** kenarlar. mesh: `KynixError`. |
 | Sorgu | `tessellate` | `tessellate(obj, tolerance=0.1) -> (vertices, faces)` | Render/validate/export'un tükettiği üçgen ağı. |
 | | `volume`, `area`, `bbox` | `volume(obj)`, `area(obj)`, `bbox(obj) -> (min, max)` | Native nesne üzerinden; tessellation gerektirmez. |
 | Export | `export_step` | `export_step(objects: list, path)` | **Yalnızca build123d'de vardır.** Mesh backend'de metot yoktur; `export.py` bunu `supports_step` gate'iyle hiç çağırmaz. |
@@ -157,7 +175,7 @@ Sözleşmenin iki ince noktası:
   `be.cylinder(radius, height, sections)`). build123d backend'i bu
   parametreyi bilinçli olarak yoksayar (metot gövdesinde `# noqa: ARG002`);
   mesh backend'i kullanır.
-- Desteklenmeyen yetenekler `AttributeError` yerine `DoichiError`
+- Desteklenmeyen yetenekler `AttributeError` yerine `KynixError`
   fırlatmalıdır (mesh'teki `fillet`/`chamfer` böyle yapar). Böylece CLI
   tek satırlık, düzeltilebilir hata mesajı üretebilir.
 
@@ -167,13 +185,13 @@ Sözleşmenin iki ince noktası:
 
 ```text
 açık argüman (CLI --backend / Model(backend=) / primitif backend= / loader)
-  > ortam değişkeni DOICHI3D_BACKEND
+  > ortam değişkeni KYNIX3D_BACKEND
   > "auto"
       auto = build123d içe aktarılabiliyorsa "build123d", değilse "mesh"
 ```
 
 - Kabul edilen isimler yalnızca `auto`, `build123d`, `mesh`'tir; başkası
-  `DoichiError` olur (`backends.py` ve CLI `--backend` seçimleri).
+  `KynixError` olur (`backends.py` ve CLI `--backend` seçimleri).
 - `get_backend()` süreç içinde önbellekler; backend örnekleri
   **stateless**'tır (build123d örneği yalnızca `bd` modül referansını
   saklar, mesh örneği hiç durum saklamaz). `_build123d_available()` sonucu
@@ -224,7 +242,7 @@ Adım adım:
    backend adı (`"auto"` varsayılan) geçirir. Hiçbiri yoksa modül düzeyi
    `model`/`MODEL` değişkenine, o da yoksa tek `Shape` döndüren çağrının
    sonucunu `"part"` adıyla saran `Model`'e bakılır; hiçbiri uymazsa
-   açıklayıcı bir `DoichiError` yükseltilir. Talep edilen backend,
+   açıklayıcı bir `KynixError` yükseltilir. Talep edilen backend,
    modelin `_backend_name`'i boşsa üzerine yazılır.
 2. **Model kurma.** Kullanıcı kodu `box(...) - box(...) + cylinder(...)`
    gibi ifadelerle `Shape`'ler üretir; primitifler backend'i çözer,
@@ -235,7 +253,7 @@ Adım adım:
    backend'lerde aynı kapıdan geçer: `Shape.to_mesh(tolerance)` →
    `Backend.tessellate()` → `(vertices, faces)` → `trimesh.Trimesh`
    (`process=True`, `fix_normals()`). Boş tessellation (sıfır yüz)
-   `DoichiError`'dur. Hacim/alan/bbox sorguları bu yola girmez; native
+   `KynixError`'dur. Hacim/alan/bbox sorguları bu yola girmez; native
    backend'den okunur (`build123d`: `obj.volume` vb., `mesh`: trimesh
    özellikleri).
 4. **STEP yolu.** `export.py`, biçim `step` ise ve backend
@@ -267,8 +285,8 @@ sabitlenmiştir, bkz. §4 ve §7).
 |---|---|---|
 | Native temsil | Exact CAD katıları (OCCT B-rep) | Tessellated `trimesh.Trimesh` ağları |
 | Eğriler | Analitik yüzeyler; kusursuz | İnşa anındaki `sections`/alt-bölme ile köşeli |
-| STEP export | Var | Yok (açık `DoichiError`) |
-| `fillet`/`chamfer` | Var (v0.1'de tüm kenarlar) | Yok (`DoichiError`) |
+| STEP export | Var | Yok (açık `KynixError`) |
+| `fillet`/`chamfer` | Var (v0.1'de tüm kenarlar) | Yok (`KynixError`) |
 | Kurulum | `[cad]` extra; kodun kendi notuyla *"a few hundred MB, OpenCascade"* / doctor çıktısında *"~hundreds of MB, CPU heavy"* | Çekirdek kurulumun parçası |
 | Tipik ortam | Masaüstü/CI'da exact CAD ve STEP gereken iş | ARM kartlar, Android/Termux, küçük CI runner'lar |
 
@@ -296,14 +314,14 @@ Dürüst boyut notları:
 - `auto`'nun sessiz fallback'i davranış farkı yaratır: build123d'siz bir
   makinede aynı model mesh backend'le açılır; fillet/STEP isteği ancak o
   noktada hata verir. Fillet/STEP gerekiyorsa backend açıkça sabitlenmeli
-  (veya `doichi3d doctor` ile aktif backend doğrulanmalıdır).
+  (veya `kynix3d model doctor` ile aktif backend doğrulanmalıdır).
 
 ## 5. Temel tasarım kararları
 
 ### 5.1 Birimler: her şey mm
 
 `Model(..., units="mm")` tek kabul edilen değerdir; `units != "mm"`
-`DoichiError` fırlatır (`model.py`). Dönüşüm katmanı yoktur — tüm
+`KynixError` fırlatır (`model.py`). Dönüşüm katmanı yoktur — tüm
 parametreler, `bbox`, `volume_mm3`, `area_mm2`, `--tolerance` ve `--clip`
 değerleri milimetre cinsindendir.
 
@@ -359,7 +377,7 @@ core = body & lid                                         # intersect (.cut/.uni
   güvenle birden çok parçada/boolean'da yeniden kullanılabilir. (Mesh
   backend dönüşümleri `obj.copy()` üzerinde çalışır; build123d
   işlemleri yeni native nesne üretir.)
-- İki taraf farklı backend'dense `_check` `DoichiError` fırlatır —
+- İki taraf farklı backend'dense `_check` `KynixError` fırlatır —
   sessiz dönüşüm yoktur. Tek dönüşüm yolu `Model.add`'deki CAD → mesh
   istisnasıdır (§5.6).
 - Operatör önceliğine güvenmek yerine ara değişken/parantez önerilir;
@@ -374,7 +392,7 @@ uygular (`cli.main`):
 |---|---|---|
 | `0` | Başarı | Tüm komutların normal dönüşü |
 | `1` | Doğrulama başarısızlığı (veya kırık ortam) | `validate` (`ok=false`; `--strict` ile uyarılar da), `build` (INVALID ise), `doctor` (çekirdek bağımlılık/aktif backend bozuksa) |
-| `2` | Kullanım hatası | Kötü bayrak/argüman, bilinmeyen parça/görünüm, eksik dosya, model kodunun fırlattığı `DoichiError`, alt komutsuz çağrı; `argparse` kendi hatalarında da 2 ile çıkar |
+| `2` | Kullanım hatası | Kötü bayrak/argüman, bilinmeyen parça/görünüm, eksik dosya, model kodunun fırlattığı `KynixError`, alt komutsuz çağrı; `argparse` kendi hatalarında da 2 ile çıkar |
 
 - Beklenebilen her hata tek satır `error: ...` olarak **stderr**'e
   yazılır; tam traceback yalnızca `--verbose` ile verilir. Beklenmedik
@@ -414,7 +432,7 @@ uygular (`cli.main`):
 Kayıt defteri/plugin keşfi yoktur; seçim kodun üç yerinde sabitlenmiştir.
 Yeni backend için sırasıyla:
 
-1. `src/doichi3d/backend_<ad>.py` oluştur: bir sınıf yazın.
+1. `src/kynix3d/backend_<ad>.py` oluştur: bir sınıf yazın.
    - Sınıf öznitelikleri: `name` (benzersiz dizgi), `supports_step`,
      `supports_fillet`.
    - §2.2'deki sözleşmenin **tamamını** aynı imzalarla uygulayın:
@@ -422,7 +440,7 @@ Yeni backend için sırasıyla:
      silindir/koni +Z; `sections`'ı konumla alın), `translate`, `rotate`,
      `union/cut/intersect`, `fillet/chamfer`, `tessellate`, `volume`,
      `area`, `bbox` ve destekliyorsa `export_step(objects, path)`.
-     Desteklenmeyen yetenek `AttributeError` değil `DoichiError`
+     Desteklenmeyen yetenek `AttributeError` değil `KynixError`
      fırlatmalıdır (mesh backend'deki `fillet` kalıbı).
    - `tessellate(obj, tolerance)`, `(vertices, faces)` döndürmelidir;
      toleransı yoksayıyorsanız bile imzayı koruyun.
@@ -452,7 +470,7 @@ Yeni backend için sırasıyla:
    yeniden merkezleyin (`backend_build123d._center` kalıbı); mesh
    tarafında `trimesh.creation.*` veya el yapımı `(verts, faces)`
    (bkz. `_frustum`) kullanın. Yalnızca tek backend yapabiliyorsa öteki
-   aynı imzayla `DoichiError` fırlatsın.
+   aynı imzayla `KynixError` fırlatsın.
 2. **Halka açık sarmalayıcı:** `shapes.py`'ye, mevcut primitiflerin
    kalıbında bir fonksiyon yazın: girdi doğrulaması, `get_backend(backend)`,
    `be.<yeni>(...)` çağrısı, `Shape(..., be)` ile sarma ve sonunda
@@ -463,7 +481,7 @@ Yeni backend için sırasıyla:
    satırına hem `__all__` listesine yeni fonksiyonu ekleyin.
 4. **Doğrulama:** yeni primitifin ürettiği native nesnenin
    `tessellate/volume/bbox` ve boolean'lardan geçtiğini, iki backend'de de
-   (ya da tek backend + ötekinde `DoichiError`) test edin.
+   (ya da tek backend + ötekinde `KynixError`) test edin.
 
 ### 6.3 Yeni export biçimi / CLI komutu (kısa)
 

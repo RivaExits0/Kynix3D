@@ -1,0 +1,834 @@
+"""Kynix3D MCP server: agent-first tools over a confined workspace.
+
+Architecture (inspired by the MIT-licensed openscad-mcp project, written
+fresh against Kynix3D's own scene.json operation-log model):
+
+* **Pure helpers first.** Every tool's logic is a plain function taking an
+  :class:`~kynix3d.agent_workspace.AgentWorkspace` and returning a
+  JSON-serializable dict with ``ok`` / ``error`` structured results. These
+  helpers need no MCP SDK and are unit-tested directly.
+* **Thin MCP adapter.** ``create_server()`` registers the helpers as MCP
+  tools (``kynix_create``, ``kynix_read``, ...) with tool annotations.
+  The ``mcp`` package is imported lazily inside ``create_server`` and is
+  an optional dependency (``pip install 'kynix3d[mcp]'``); both the MCP
+  v1 ``FastMCP`` API and the v2 ``MCPServer`` rename are supported.
+* **Confined workspace.** All paths are relative to one workspace root,
+  enforced by AgentWorkspace (no absolute paths, no traversal), writes are
+  atomic, edits are exact-snippet with etag optimistic concurrency.
+* **Dependency-aware render cache.** Preview renders are cached under
+  ``.kynix_cache/renders/`` keyed by the scene *content hash* plus every
+  render parameter, so any scene edit automatically invalidates entries.
+
+Tools: kynix_create, kynix_read, kynix_edit, kynix_list_files,
+kynix_check, kynix_get_info, kynix_measure, kynix_preview, kynix_export,
+kynix_interference, kynix_section, kynix_mass_properties,
+kynix_print_report, kynix_clear_cache.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+from typing import Any
+
+from .agent_workspace import (
+    MAX_FILE_BYTES,
+    AgentWorkspace,
+    AgentWorkspaceError,
+    sha256_hex,
+)
+from .errors import KynixError
+from .scene import SCENE_FILE, Scene
+
+CACHE_DIRNAME = ".kynix_cache"
+_EXPORT_FORMATS = ("stl", "step", "stp", "glb", "obj", "3mf")
+
+
+# --------------------------------------------------------------------------
+# structured results / errors
+# --------------------------------------------------------------------------
+
+def _ok(**data: Any) -> dict:
+    return {"ok": True, "error": None, **data}
+
+
+def _err(code: str, message: str) -> dict:
+    return {"ok": False, "error": {"code": code, "message": message}}
+
+
+def _from_exception(exc: Exception) -> dict:
+    if isinstance(exc, AgentWorkspaceError):
+        return _err(exc.code, exc.message)
+    if isinstance(exc, KynixError):
+        return _err("kynix_error", str(exc))
+    return _err("internal_error", f"{type(exc).__name__}: {exc}")
+
+
+def _round3(values) -> list[float]:
+    return [round(float(v), 4) for v in values]
+
+
+# --------------------------------------------------------------------------
+# render cache (dependency-aware: key includes scene content hash)
+# --------------------------------------------------------------------------
+
+class RenderCache:
+    """Content-addressed PNG cache for preview renders."""
+
+    def __init__(self, workspace_root: str | Path):
+        self.dir = Path(workspace_root) / CACHE_DIRNAME / "renders"
+
+    def key_for(self, scene_content: bytes, params: dict[str, Any]) -> str:
+        h = hashlib.sha256()
+        h.update(scene_content)
+        h.update(json.dumps(params, sort_keys=True, default=str).encode("utf-8"))
+        return h.hexdigest()
+
+    def get(self, key: str) -> Path | None:
+        p = self.dir / f"{key}.png"
+        return p if p.is_file() and p.stat().st_size > 0 else None
+
+    def put(self, key: str, rendered: Path) -> Path:
+        self.dir.mkdir(parents=True, exist_ok=True)
+        dest = self.dir / f"{key}.png"
+        shutil.copyfile(rendered, dest)
+        return dest
+
+    def clear(self) -> int:
+        if not self.dir.is_dir():
+            return 0
+        removed = 0
+        for p in self.dir.glob("*.png"):
+            p.unlink()
+            removed += 1
+        return removed
+
+    def stats(self) -> dict:
+        files = list(self.dir.glob("*.png")) if self.dir.is_dir() else []
+        return {
+            "entries": len(files),
+            "bytes": sum(p.stat().st_size for p in files),
+            "dir": CACHE_DIRNAME + "/renders",
+        }
+
+
+# --------------------------------------------------------------------------
+# file tools
+# --------------------------------------------------------------------------
+
+def create_file(ws: AgentWorkspace, path: str, content: str,
+                expected_etag: str | None = None) -> dict:
+    try:
+        r = ws.create(path, content, expected_etag=expected_etag)
+        return _ok(path=r.path, etag=r.etag, size_bytes=r.size_bytes, created=r.created)
+    except Exception as exc:  # structured errors for agents
+        return _from_exception(exc)
+
+
+def read_file(ws: AgentWorkspace, path: str) -> dict:
+    try:
+        r = ws.read(path)
+        return _ok(path=r.path, content=r.content, etag=r.etag, size_bytes=r.size_bytes)
+    except Exception as exc:
+        return _from_exception(exc)
+
+
+def edit_file(ws: AgentWorkspace, path: str, old_string: str, new_string: str,
+              expected_etag: str | None = None, replace_all: bool = False) -> dict:
+    try:
+        r = ws.edit(path, old_string, new_string,
+                    expected_etag=expected_etag, replace_all=replace_all)
+        return _ok(path=r.path, etag=r.etag, size_bytes=r.size_bytes)
+    except Exception as exc:
+        return _from_exception(exc)
+
+
+def list_files(ws: AgentWorkspace, prefix: str = "") -> dict:
+    try:
+        return _ok(files=ws.list_files(prefix))
+    except Exception as exc:
+        return _from_exception(exc)
+
+
+def clear_cache(ws: AgentWorkspace, cache: RenderCache) -> dict:
+    try:
+        removed = cache.clear()
+        return _ok(removed=removed, cache=cache.stats())
+    except Exception as exc:
+        return _from_exception(exc)
+
+
+# --------------------------------------------------------------------------
+# scene resolution / loading
+# --------------------------------------------------------------------------
+
+def _resolve_scene(ws: AgentWorkspace, path: str) -> Path:
+    """Resolve ``path`` to a scene.json inside the workspace.
+
+    Accepts a scene.json file or a directory containing one. Anything else
+    is a structured error (geometry tools only operate on scene.json).
+    """
+    raw = (path or "").strip()
+    if raw in ("", "."):
+        resolved = ws.root / SCENE_FILE
+    else:
+        resolved = ws.resolve(raw)
+        if resolved.is_dir():
+            resolved = resolved / SCENE_FILE
+    if resolved.name != SCENE_FILE:
+        raise AgentWorkspaceError(
+            "not_a_scene",
+            f"geometry tools operate on {SCENE_FILE}, got {resolved.name!r}; "
+            f"pass a {SCENE_FILE} file or its project directory",
+        )
+    if not resolved.is_file():
+        raise AgentWorkspaceError(
+            "not_found", f"no such scene file in workspace: {ws.relative(resolved)}"
+        )
+    return resolved
+
+
+def _load_scene(ws: AgentWorkspace, path: str):
+    """Return (scene, absolute_path, rel_path, etag, raw_bytes)."""
+    resolved = _resolve_scene(ws, path)
+    raw = resolved.read_bytes()
+    if len(raw) > ws.max_file_bytes:
+        raise AgentWorkspaceError(
+            "file_too_large", f"{resolved.name}: scene exceeds workspace size limit"
+        )
+    scene = Scene.load(resolved)
+    rel = ws.relative(resolved)
+    return scene, resolved, rel, "sha256:" + sha256_hex(raw), raw
+
+
+def _sanitize_stem(name: str) -> str:
+    stem = "".join(c if c.isalnum() or c in "-_" else "_" for c in name)
+    return stem.strip("_") or "model"
+
+
+def _file_info(ws: AgentWorkspace, absolute: Path) -> dict:
+    data = absolute.read_bytes()
+    return {
+        "path": ws.relative(absolute),
+        "size_bytes": len(data),
+        "sha256": sha256_hex(data),
+    }
+
+
+def _png_nonwhite_pixels(path: Path) -> int:
+    """Count non-white pixels; a preview must never be a blank frame."""
+    import numpy as np
+    from PIL import Image
+
+    arr = np.asarray(Image.open(path).convert("RGB")).astype(int)
+    return int((np.abs(arr - 255).sum(axis=2) > 10).sum())
+
+
+# --------------------------------------------------------------------------
+# geometry tools (scene.json operation-log model)
+# --------------------------------------------------------------------------
+
+def check_scene(ws: AgentWorkspace, path: str, strict: bool = False) -> dict:
+    try:
+        from .validate import validate_model
+
+        scene, _abs, rel, etag, _raw = _load_scene(ws, path)
+        report = validate_model(scene.build_model(), strict=strict)
+        report["scene_revision"] = scene.revision
+        report["path"] = rel
+        report["etag"] = etag
+        return _ok(**report)
+    except Exception as exc:
+        return _from_exception(exc)
+
+
+def get_info(ws: AgentWorkspace, path: str) -> dict:
+    try:
+        scene, _abs, rel, etag, _raw = _load_scene(ws, path)
+        shapes = scene.build_shapes()
+        parts = []
+        for name in scene.part_names():
+            shape = shapes.get(name)
+            if shape is None:
+                continue
+            lo, hi = shape.bbox
+            parts.append({
+                "name": name,
+                "color": scene.parts[name].color,
+                "primitive": scene.parts[name].primitive,
+                "bbox": {"min": _round3(lo), "max": _round3(hi)},
+                "size_mm": _round3(shape.size),
+                "volume_mm3": round(float(shape.volume_mm3), 4),
+                "area_mm2": round(float(shape.area_mm2), 4),
+            })
+        info: dict[str, Any] = {
+            "name": scene.name,
+            "backend": scene.backend,
+            "units": scene.units,
+            "version": scene.version,
+            "scene_revision": scene.revision,
+            "operations": len(scene.operations),
+            "history_index": scene.history_index,
+            "path": rel,
+            "etag": etag,
+            "parts": parts,
+        }
+        if parts:
+            model = scene.build_model()
+            lo, hi = model.bbox
+            info["bbox"] = {"min": _round3(lo), "max": _round3(hi)}
+            info["size_mm"] = _round3(model.size)
+            info["volume_mm3"] = round(float(model.volume_mm3), 4)
+        return _ok(**info)
+    except Exception as exc:
+        return _from_exception(exc)
+
+
+def measure_scene(ws: AgentWorkspace, path: str, part: str | None = None) -> dict:
+    try:
+        scene, _abs, rel, _etag, _raw = _load_scene(ws, path)
+        shapes = scene.build_shapes()
+        if part is not None and part not in shapes:
+            raise KynixError(
+                f"unknown part {part!r}; existing parts: {list(shapes)}"
+            )
+        names = [part] if part else list(shapes)
+        parts = []
+        for name in names:
+            shape = shapes[name]
+            lo, hi = shape.bbox
+            parts.append({
+                "name": name,
+                "bbox": {"min": _round3(lo), "max": _round3(hi)},
+                "size_mm": _round3(shape.size),
+                "volume_mm3": round(float(shape.volume_mm3), 4),
+                "area_mm2": round(float(shape.area_mm2), 4),
+                "center_mm": _round3([(lo[i] + hi[i]) / 2 for i in range(3)]),
+            })
+        out: dict[str, Any] = {"path": rel, "parts": parts}
+        if not part and shapes:
+            model = scene.build_model()
+            out["size_mm"] = _round3(model.size)
+            out["volume_mm3"] = round(float(model.volume_mm3), 4)
+        return _ok(**out)
+    except Exception as exc:
+        return _from_exception(exc)
+
+
+def preview_scene(ws: AgentWorkspace, cache: RenderCache, path: str, *,
+                  output: str | None = None, view: str = "iso",
+                  width: int = 900, height: int = 675,
+                  only: list[str] | None = None, hide: list[str] | None = None,
+                  clip: str | None = None, wireframe: bool = False,
+                  tolerance: float = 0.1, use_cache: bool = True) -> dict:
+    try:
+        from .render import parse_clip, render_model
+
+        if not (50 <= int(width) <= 4000 and 50 <= int(height) <= 4000):
+            raise KynixError("preview size must be within 50..4000 px per side")
+        if view not in ("front", "back", "right", "left", "top", "bottom", "iso", "iso_back"):
+            raise KynixError(f"unknown view {view!r}")
+        scene, _abs, rel, _etag, raw = _load_scene(ws, path)
+        stem = _sanitize_stem(scene.name)
+        out_rel = output or f"previews/{stem}-{view}.png"
+        out_abs = ws.resolve(out_rel)
+        if out_abs.suffix.lower() != ".png":
+            raise AgentWorkspaceError(
+                "invalid_output", f"preview output must be a .png file, got {out_rel!r}"
+            )
+        params = {
+            "view": view, "width": int(width), "height": int(height),
+            "only": only, "hide": hide, "clip": clip,
+            "wireframe": bool(wireframe), "tolerance": float(tolerance),
+            "scene_revision": scene.revision,
+        }
+        key = cache.key_for(raw, params)
+        cached_path = cache.get(key) if use_cache else None
+        cached = cached_path is not None
+        if cached:
+            out_abs.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(cached_path, out_abs)
+        else:
+            model = scene.build_model()
+            render_model(
+                model, out_abs, view=view,
+                only=only, hide=hide,
+                clip=parse_clip(clip) if clip else None,
+                wireframe=wireframe,
+                size=(int(width), int(height)), tolerance=float(tolerance),
+                ground=False, axes=False,
+            )
+            cache.put(key, out_abs)
+        nonwhite = _png_nonwhite_pixels(out_abs)
+        if nonwhite == 0:
+            return _err("blank_render",
+                        "rendered PNG is blank (no model pixels); "
+                        "check view/clip/part filters")
+        info = _file_info(ws, out_abs)
+        return _ok(view=view, cached=cached, nonwhite_pixels=nonwhite,
+                   cache_key=key, **info)
+    except Exception as exc:
+        return _from_exception(exc)
+
+
+def export_scene(ws: AgentWorkspace, path: str, *,
+                 output: str | None = None, format: str | None = None,
+                 fused: bool = False, per_part: bool = False,
+                 tolerance: float = 0.1) -> dict:
+    try:
+        from .export import export_model
+
+        scene, _abs, rel, _etag, _raw = _load_scene(ws, path)
+        stem = _sanitize_stem(scene.name)
+        fmt = format.lower().lstrip(".") if format else None
+        if output:
+            out_abs = ws.resolve(output)
+            if out_abs.suffix == "" and fmt and not per_part:
+                out_abs = out_abs / f"{stem}.{fmt}"
+        else:
+            out_abs = ws.root / "exports" / (f"{stem}_parts" if per_part
+                                             else f"{stem}.{fmt or 'stl'}")
+        written = export_model(scene.build_model(), out_abs, fmt,
+                               fused=fused, per_part=per_part,
+                               tolerance=float(tolerance))
+        files = [_file_info(ws, p) for p in written]
+        return _ok(scene_path=rel, files=files)
+    except Exception as exc:
+        return _from_exception(exc)
+
+
+def _intersection_volume(mesh_a, mesh_b) -> float:
+    import trimesh
+
+    result = trimesh.boolean.intersection(
+        [mesh_a, mesh_b], engine="manifold", check_volume=False)
+    if hasattr(result, "geometry"):  # Scene
+        meshes = list(result.geometry.values())
+        if not meshes:
+            return 0.0
+        result = (trimesh.util.concatenate(meshes) if len(meshes) > 1
+                  else meshes[0])
+    return abs(float(result.volume)) if hasattr(result, "volume") else 0.0
+
+
+def interference_scene(ws: AgentWorkspace, path: str, *,
+                       tolerance: float = 0.1) -> dict:
+    try:
+        scene, _abs, rel, _etag, _raw = _load_scene(ws, path)
+        meshes = scene.build_model().to_meshes(float(tolerance))
+        names = list(meshes)
+        pairs = []
+        for i in range(len(names)):
+            for j in range(i + 1, len(names)):
+                a_name, b_name = names[i], names[j]
+                a, b = meshes[a_name], meshes[b_name]
+                # Broad phase: bounding boxes must overlap with volume.
+                alo, ahi = a.bounds
+                blo, bhi = b.bounds
+                overlap = [min(ahi[k], bhi[k]) - max(alo[k], blo[k])
+                           for k in range(3)]
+                if not all(v > 0 for v in overlap):
+                    continue
+                if not (a.is_watertight and b.is_watertight):
+                    continue
+                try:
+                    vol = _intersection_volume(a, b)
+                except Exception:
+                    continue  # best-effort, mirrors validate.py
+                if vol <= 1e-7:
+                    continue
+                smaller = min(abs(float(a.volume)), abs(float(b.volume)))
+                pairs.append({
+                    "a": a_name, "b": b_name,
+                    "intersection_volume_mm3": round(vol, 4),
+                    "fraction_of_smaller": round(vol / smaller, 4) if smaller > 0 else 0.0,
+                    "bbox_overlap_mm": _round3(overlap),
+                })
+        pairs.sort(key=lambda p: -p["intersection_volume_mm3"])
+        return _ok(path=rel, pairs=pairs, interference_count=len(pairs))
+    except Exception as exc:
+        return _from_exception(exc)
+
+
+def mass_properties(ws: AgentWorkspace, path: str, *,
+                    density_g_cm3: float | None = None,
+                    tolerance: float = 0.1) -> dict:
+    try:
+        scene, _abs, rel, _etag, _raw = _load_scene(ws, path)
+        model = scene.build_model()
+        meshes = model.to_meshes(float(tolerance))
+        parts = []
+        total_vol = 0.0
+        weighted = [0.0, 0.0, 0.0]
+        for part in model:
+            mesh = meshes[part.name]
+            vol = abs(float(mesh.volume))
+            center = [float(v) for v in mesh.center_mass]
+            entry = {
+                "name": part.name,
+                "volume_mm3": round(vol, 4),
+                "area_mm2": round(float(mesh.area), 4),
+                "centroid_mm": _round3(center),
+            }
+            if density_g_cm3 is not None:
+                entry["mass_g"] = round(vol / 1000.0 * float(density_g_cm3), 4)
+            parts.append(entry)
+            total_vol += vol
+            for k in range(3):
+                weighted[k] += center[k] * vol
+        fused_volume = None
+        try:
+            fused_volume = round(float(model.fused().volume_mm3), 4)
+        except Exception:
+            pass
+        out: dict[str, Any] = {
+            "path": rel, "parts": parts,
+            "total_volume_mm3": round(total_vol, 4),
+            "fused_volume_mm3": fused_volume,
+        }
+        if density_g_cm3 is not None:
+            out["density_g_cm3"] = float(density_g_cm3)
+            out["total_mass_g"] = round(total_vol / 1000.0 * float(density_g_cm3), 4)
+        if total_vol > 0:
+            out["centroid_mm"] = _round3([w / total_vol for w in weighted])
+        return _ok(**out)
+    except Exception as exc:
+        return _from_exception(exc)
+
+
+def section_scene(ws: AgentWorkspace, cache: RenderCache, path: str, *,
+                  axis: str = "z", at: float = 0.0, side: str = "<=",
+                  render: bool = False, tolerance: float = 0.1) -> dict:
+    try:
+        from .render import parse_clip
+
+        if axis.lower() not in ("x", "y", "z"):
+            raise KynixError(f"unknown section axis {axis!r}; use x, y or z")
+        if side not in ("<=", ">=", "<", ">", "="):
+            raise KynixError(f"unknown section side {side!r}; use <= or >=")
+        clip_text = f"{axis}{side}{float(at)}"
+        clip = parse_clip(clip_text)
+        ax, op, value = clip
+        scene, _abs, rel, _etag, _raw = _load_scene(ws, path)
+        model = scene.build_model()
+        meshes = model.to_meshes(float(tolerance))
+        normal = [0.0, 0.0, 0.0]
+        normal[ax] = 1.0 if op == "<=" else -1.0
+        origin = [0.0, 0.0, 0.0]
+        origin[ax] = value
+        parts = []
+        kept_total = 0.0
+        for part in model:
+            mesh = meshes[part.name]
+            original = abs(float(mesh.volume))
+            kept_mesh = None
+            try:
+                kept_mesh = mesh.slice_plane(
+                    plane_origin=origin, plane_normal=normal, cap=True)
+            except Exception:
+                kept_mesh = None
+            if kept_mesh is None or len(getattr(kept_mesh, "faces", [])) == 0:
+                kept_vol = 0.0
+                kept_bbox = None
+            else:
+                kept_vol = abs(float(kept_mesh.volume))
+                lo, hi = kept_mesh.bounds
+                kept_bbox = {"min": _round3(lo), "max": _round3(hi)}
+            kept_total += kept_vol
+            parts.append({
+                "name": part.name,
+                "volume_before_mm3": round(original, 4),
+                "volume_after_mm3": round(kept_vol, 4),
+                "removed_mm3": round(original - kept_vol, 4),
+                "bbox_after": kept_bbox,
+            })
+        out: dict[str, Any] = {
+            "path": rel, "axis": axis.lower(), "at": float(at), "side": op,
+            "parts": parts, "kept_volume_mm3": round(kept_total, 4),
+        }
+        if render:
+            preview = preview_scene(
+                ws, cache, path, clip=clip_text, tolerance=float(tolerance))
+            out["render"] = preview
+        return _ok(**out)
+    except Exception as exc:
+        return _from_exception(exc)
+
+
+def print_report(ws: AgentWorkspace, path: str, *,
+                 density_g_cm3: float = 1.24,
+                 bed_x_mm: float = 220.0, bed_y_mm: float = 220.0,
+                 tolerance: float = 0.1) -> dict:
+    """Printability report: validation + thin walls, overhangs, bed fit, mass."""
+    try:
+        import numpy as np
+
+        from .validate import THIN_MM, validate_model
+
+        scene, _abs, rel, _etag, _raw = _load_scene(ws, path)
+        model = scene.build_model()
+        report = validate_model(model, tolerance=float(tolerance))
+        meshes = model.to_meshes(float(tolerance))
+        parts = []
+        for part in model:
+            mesh = meshes[part.name]
+            lo, hi = part.shape.bbox
+            size = [float(hi[i] - lo[i]) for i in range(3)]
+            normals = np.asarray(mesh.face_normals, dtype=float)
+            areas = np.asarray(mesh.area_faces, dtype=float)
+            total_area = float(areas.sum()) or 1.0
+            # Steep downward faces (>45 deg from vertical-down) need support.
+            steep_down = float(areas[normals[:, 2] < -0.7071].sum()) if len(areas) else 0.0
+            parts.append({
+                "name": part.name,
+                "size_mm": _round3(size),
+                "min_dimension_mm": round(min(size), 4),
+                "thin": bool(0 < min(size) < THIN_MM),
+                "watertight": bool(mesh.is_watertight),
+                "volume_mm3": round(abs(float(mesh.volume)), 4),
+                "estimated_mass_g": round(
+                    abs(float(mesh.volume)) / 1000.0 * float(density_g_cm3), 4),
+                "steep_downward_area_fraction": round(steep_down / total_area, 4),
+            })
+        lo, hi = model.bbox
+        size = [float(hi[i] - lo[i]) for i in range(3)]
+        fits_bed = size[0] <= float(bed_x_mm) and size[1] <= float(bed_y_mm)
+        issues = list(report["issues"])
+        if not fits_bed:
+            issues.append({
+                "level": "error", "part": None,
+                "message": f"model footprint {size[0]:.1f}x{size[1]:.1f} mm "
+                           f"exceeds bed {bed_x_mm}x{bed_y_mm} mm (flat orientation)",
+            })
+        errors = [i for i in issues if i["level"] == "error"]
+        return _ok(
+            path=rel, printable=not errors,
+            parts=parts, issues=issues,
+            total_volume_mm3=report["volume_mm3"],
+            estimated_mass_g=round(
+                float(report["volume_mm3"]) / 1000.0 * float(density_g_cm3), 4),
+            density_g_cm3=float(density_g_cm3),
+            bed_mm=[float(bed_x_mm), float(bed_y_mm)],
+            fits_bed=fits_bed,
+            size_mm=_round3(size),
+            scene_revision=scene.revision,
+        )
+    except Exception as exc:
+        return _from_exception(exc)
+
+
+# --------------------------------------------------------------------------
+# MCP server adapter (optional dependency, imported lazily)
+# --------------------------------------------------------------------------
+
+def _load_server_class():
+    try:  # MCP SDK v1
+        from mcp.server.fastmcp import FastMCP
+
+        return FastMCP
+    except ImportError:
+        pass
+    try:  # MCP SDK v2 renamed FastMCP -> MCPServer
+        from mcp.server.mcpserver import MCPServer
+
+        return MCPServer
+    except ImportError as exc:
+        raise RuntimeError(
+            "the MCP SDK is not installed; install with: "
+            "pip install 'kynix3d[mcp]'"
+        ) from exc
+
+
+def _tool_annotations(**kwargs):
+    try:
+        from mcp.types import ToolAnnotations
+
+        return ToolAnnotations(**kwargs)
+    except Exception:
+        return None
+
+
+_READ_ONLY = _tool_annotations(
+    read_only_hint=True, destructive_hint=False,
+    idempotent_hint=True, open_world_hint=False)
+_WRITE = _tool_annotations(
+    read_only_hint=False, destructive_hint=False,
+    idempotent_hint=False, open_world_hint=False)
+_IDEMPOTENT_WRITE = _tool_annotations(
+    read_only_hint=False, destructive_hint=False,
+    idempotent_hint=True, open_world_hint=False)
+
+
+def create_server(workspace_root: str | Path | None = None, *,
+                  max_file_bytes: int = MAX_FILE_BYTES):
+    """Build the MCP server bound to one confined workspace.
+
+    ``workspace_root`` defaults to ``$KYNIX3D_MCP_WORKSPACE`` or the cwd.
+    """
+    server_cls = _load_server_class()
+    root = (workspace_root
+            or os.environ.get("KYNIX3D_MCP_WORKSPACE")
+            or os.getcwd())
+    ws = AgentWorkspace(root, max_file_bytes=max_file_bytes)
+    cache = RenderCache(ws.root)
+    server = server_cls(
+        "Kynix3D",
+        instructions=(
+            "Kynix3D headless 3D modeling over scene.json projects. "
+            "Golden loop: create/edit files -> kynix_check -> "
+            "kynix_preview (look at the PNG) -> fix -> kynix_export. "
+            "All paths are relative to the workspace root. Units are mm."
+        ),
+    )
+
+    @server.tool(name="kynix_create", annotations=_WRITE)
+    def kynix_create(path: str, content: str,
+                     expected_etag: str | None = None) -> dict[str, Any]:
+        """Create a new workspace file (fails if it already exists)."""
+        return create_file(ws, path, content, expected_etag)
+
+    @server.tool(name="kynix_read", annotations=_READ_ONLY)
+    def kynix_read(path: str) -> dict[str, Any]:
+        """Read a workspace file; returns content + etag for safe edits."""
+        return read_file(ws, path)
+
+    @server.tool(name="kynix_edit", annotations=_WRITE)
+    def kynix_edit(path: str, old_string: str, new_string: str,
+                   expected_etag: str | None = None,
+                   replace_all: bool = False) -> dict[str, Any]:
+        """Exact snippet replacement (optimistic concurrency via etag)."""
+        return edit_file(ws, path, old_string, new_string,
+                         expected_etag, replace_all)
+
+    @server.tool(name="kynix_list_files", annotations=_READ_ONLY)
+    def kynix_list_files(prefix: str = "") -> dict[str, Any]:
+        """List workspace files with sizes and etags."""
+        return list_files(ws, prefix)
+
+    @server.tool(name="kynix_check", annotations=_READ_ONLY)
+    def kynix_check(path: str, strict: bool = False) -> dict[str, Any]:
+        """Validate a scene.json project (watertight, volume, overlaps)."""
+        return check_scene(ws, path, strict)
+
+    @server.tool(name="kynix_get_info", annotations=_READ_ONLY)
+    def kynix_get_info(path: str) -> dict[str, Any]:
+        """Scene metadata + per-part bbox/size/volume summary."""
+        return get_info(ws, path)
+
+    @server.tool(name="kynix_measure", annotations=_READ_ONLY)
+    def kynix_measure(path: str, part: str | None = None) -> dict[str, Any]:
+        """Measure parts (size, bbox, volume, area) of a scene."""
+        return measure_scene(ws, path, part)
+
+    @server.tool(name="kynix_preview", annotations=_IDEMPOTENT_WRITE)
+    def kynix_preview(path: str, output: str | None = None,
+                      view: str = "iso", width: int = 900, height: int = 675,
+                      only: list[str] | None = None,
+                      hide: list[str] | None = None,
+                      clip: str | None = None, wireframe: bool = False,
+                      tolerance: float = 0.1,
+                      use_cache: bool = True) -> dict[str, Any]:
+        """Render a real PNG preview (cached by scene content + params)."""
+        return preview_scene(ws, cache, path, output=output, view=view,
+                             width=width, height=height, only=only, hide=hide,
+                             clip=clip, wireframe=wireframe,
+                             tolerance=tolerance, use_cache=use_cache)
+
+    @server.tool(name="kynix_export", annotations=_IDEMPOTENT_WRITE)
+    def kynix_export(path: str, output: str | None = None,
+                     format: str | None = None, fused: bool = False,
+                     per_part: bool = False,
+                     tolerance: float = 0.1) -> dict[str, Any]:
+        """Export STL/STEP/GLB/OBJ/3MF from a scene."""
+        return export_scene(ws, path, output=output, format=format,
+                            fused=fused, per_part=per_part,
+                            tolerance=tolerance)
+
+    @server.tool(name="kynix_interference", annotations=_READ_ONLY)
+    def kynix_interference(path: str, tolerance: float = 0.1) -> dict[str, Any]:
+        """Pairwise solid-interference volumes between parts."""
+        return interference_scene(ws, path, tolerance=tolerance)
+
+    @server.tool(name="kynix_section", annotations=_IDEMPOTENT_WRITE)
+    def kynix_section(path: str, axis: str = "z", at: float = 0.0,
+                      side: str = "<=", render: bool = False,
+                      tolerance: float = 0.1) -> dict[str, Any]:
+        """Real section cut: kept/removed volume per part (+ optional PNG)."""
+        return section_scene(ws, cache, path, axis=axis, at=at, side=side,
+                             render=render, tolerance=tolerance)
+
+    @server.tool(name="kynix_mass_properties", annotations=_READ_ONLY)
+    def kynix_mass_properties(path: str,
+                              density_g_cm3: float | None = None,
+                              tolerance: float = 0.1) -> dict[str, Any]:
+        """Volume/area/centroid (and mass at a given density) per part."""
+        return mass_properties(ws, path, density_g_cm3=density_g_cm3,
+                               tolerance=tolerance)
+
+    @server.tool(name="kynix_print_report", annotations=_READ_ONLY)
+    def kynix_print_report(path: str, density_g_cm3: float = 1.24,
+                           bed_x_mm: float = 220.0, bed_y_mm: float = 220.0,
+                           tolerance: float = 0.1) -> dict[str, Any]:
+        """3D-print report: validation, thin walls, overhangs, bed fit, mass."""
+        return print_report(ws, path, density_g_cm3=density_g_cm3,
+                            bed_x_mm=bed_x_mm, bed_y_mm=bed_y_mm,
+                            tolerance=tolerance)
+
+    @server.tool(name="kynix_clear_cache", annotations=_IDEMPOTENT_WRITE)
+    def kynix_clear_cache() -> dict[str, Any]:
+        """Clear the dependency-aware render cache."""
+        return clear_cache(ws, cache)
+
+    # Exposed for tests / embedding.
+    server._kynix_workspace = ws  # type: ignore[attr-defined]
+    server._kynix_cache = cache  # type: ignore[attr-defined]
+    return server
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="kynix3d-mcp",
+        description="Kynix3D MCP server (stdio). Workspace defaults to "
+                    "$KYNIX3D_MCP_WORKSPACE or the current directory.",
+    )
+    parser.add_argument("--workspace", default=None,
+                        help="confined workspace root directory")
+    args = parser.parse_args(argv)
+    try:
+        server = create_server(args.workspace)
+    except RuntimeError as exc:
+        print(f"kynix3d-mcp: {exc}", file=sys.stderr)
+        return 2
+    server.run()
+    return 0
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())
+
+
+__all__ = [
+    "CACHE_DIRNAME",
+    "RenderCache",
+    "check_scene",
+    "clear_cache",
+    "create_file",
+    "create_server",
+    "edit_file",
+    "export_scene",
+    "get_info",
+    "interference_scene",
+    "list_files",
+    "main",
+    "mass_properties",
+    "measure_scene",
+    "preview_scene",
+    "print_report",
+    "read_file",
+    "section_scene",
+]

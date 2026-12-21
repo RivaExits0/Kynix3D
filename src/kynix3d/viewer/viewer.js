@@ -1,4 +1,4 @@
-/* Doichi3D Live Viewer — client-side JavaScript.
+/* Kynix3D Live Viewer — client-side JavaScript.
  *
  * Connects to the local HTTP server via SSE, lists projects in the left
  * sidebar, and renders the active project's 3D mesh in a Canvas 2D view
@@ -256,7 +256,7 @@
     document.getElementById("selected-size").textContent = size.map((n) => Number(n.toFixed(1))).join(" × ") + " mm";
     document.getElementById("selected-position").textContent = "mesh center";
     document.getElementById("selected-volume").textContent = meta.volume_mm3 ? Number(meta.volume_mm3.toFixed(1)).toLocaleString() + " mm³" : "—";
-    document.getElementById("selected-command").textContent = "doichi info " + mesh.name;
+    document.getElementById("selected-command").textContent = "kynix info " + mesh.name;
   }
 
   function focusPart(mesh) {
@@ -316,7 +316,7 @@
 
   function saveScreenshot() {
     const link = document.createElement("a");
-    link.download = (activeProject || "doichi3d") + "-viewport.png";
+    link.download = (activeProject || "kynix3d") + "-viewport.png";
     link.href = canvas.toDataURL("image/png");
     link.click();
   }

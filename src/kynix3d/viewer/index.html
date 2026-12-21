@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Doichi3D — Live Viewer</title>
+<title>Kynix3D — Live Viewer</title>
 <style>
   :root { --bg:#0d1424; --panel:#101827; --panel2:#151f31; --line:#26334a; --muted:#8290a8; --text:#e8eef8; --blue:#4b8dff; --green:#31d39b; }
   * { box-sizing:border-box; margin:0; padding:0; }
@@ -80,8 +80,8 @@
 </head>
 <body>
 <header>
-  <div class="brand"><span class="brand-mark"></span><span>Doichi3D</span></div>
-  <div class="crumb">/ doichi_projects / <strong id="crumb-name">3dmodeladi</strong></div>
+  <div class="brand"><span class="brand-mark"></span><span>Kynix3D</span></div>
+  <div class="crumb">/ kynix_projects / <strong id="crumb-name">3dmodeladi</strong></div>
   <div class="top-actions"><div class="connection"><span class="dot"></span><span id="server-url">Connected</span></div><button id="screenshot-btn">Screenshot</button><button class="export">Export ▾</button></div>
 </header>
 <div class="layout">
@@ -91,7 +91,7 @@
     <div id="project-list" class="empty">Loading projects...</div>
     <button class="create-btn" id="create-btn">+ New Project</button>
     <div class="workspace-footer"><span>Follow active project</span><span class="switch"></span></div>
-    <div class="workspace-footer" style="padding-top:0"><span>● <span style="color:#84a4d6">./doichi_projects</span></span><span style="color:#4ee0a9">● live sync</span></div>
+    <div class="workspace-footer" style="padding-top:0"><span>● <span style="color:#84a4d6">./kynix_projects</span></span><span style="color:#4ee0a9">● live sync</span></div>
   </aside>
   <main>
     <div class="toolbar">
@@ -104,13 +104,13 @@
       <div class="viewport-hint">Drag to orbit · scroll to zoom</div>
       <div id="status"><span class="dot" id="conn-dot"></span><span id="conn-text">Connected</span></div>
     </div>
-    <div class="history"><div class="history-title">History <span style="color:#4ee0a9">● live</span></div><div class="history-line"><span>22:00:41</span>doichi add sphere --name antenna_tip --radius 3.5 --at 0 0 104</div><div class="history-line"><span>22:00:33</span>doichi add cube --name eye_r --size 6 1.5 6 --at 7 13.75 82</div><div class="history-line"><span>22:00:20</span>doichi add cube --name head --size 30 26 22 --at 0 0 81</div></div>
+    <div class="history"><div class="history-title">History <span style="color:#4ee0a9">● live</span></div><div class="history-line"><span>22:00:41</span>kynix add sphere --name antenna_tip --radius 3.5 --at 0 0 104</div><div class="history-line"><span>22:00:33</span>kynix add cube --name eye_r --size 6 1.5 6 --at 7 13.75 82</div><div class="history-line"><span>22:00:20</span>kynix add cube --name head --size 30 26 22 --at 0 0 81</div></div>
   </main>
   <section class="right-panel">
     <div class="parts-header"><span>Parts</span><span id="parts-count">11</span></div>
     <div id="parts-list"></div>
-    <div class="detail-card"><h4 id="selected-label">No selection <span style="float:right;color:#77869d">selected</span></h4><h3 id="selected-title">Select a part</h3><div class="stat"><span>Size</span><b id="selected-size">—</b></div><div class="stat"><span>Position</span><b id="selected-position">—</b></div><div class="stat"><span>Volume</span><b id="selected-volume">—</b></div><div class="command" id="selected-command">doichi info &lt;part&gt;</div></div>
-    <div class="check-card"><h4>doichi check <span class="passed">✓ passed</span></h4><div class="stat"><span>Solids</span><b id="check-solids">—</b></div><div class="stat"><span>Warnings</span><b id="check-warnings">—</b></div><div class="stat"><span>Overall</span><b id="check-overall">—</b></div></div>
+    <div class="detail-card"><h4 id="selected-label">No selection <span style="float:right;color:#77869d">selected</span></h4><h3 id="selected-title">Select a part</h3><div class="stat"><span>Size</span><b id="selected-size">—</b></div><div class="stat"><span>Position</span><b id="selected-position">—</b></div><div class="stat"><span>Volume</span><b id="selected-volume">—</b></div><div class="command" id="selected-command">kynix info &lt;part&gt;</div></div>
+    <div class="check-card"><h4>kynix check <span class="passed">✓ passed</span></h4><div class="stat"><span>Solids</span><b id="check-solids">—</b></div><div class="stat"><span>Warnings</span><b id="check-warnings">—</b></div><div class="stat"><span>Overall</span><b id="check-overall">—</b></div></div>
   </section>
 </div>
 <script src="/viewer.js?v=14"></script>

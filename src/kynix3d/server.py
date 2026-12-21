@@ -22,7 +22,7 @@ from .workspace import (
 )
 from .scene import Scene, SCENE_FILE
 from .commands import _build_all, _build_model
-from .errors import DoichiError
+from .errors import KynixError
 
 _VIEWER_DIR = Path(__file__).parent / "viewer"
 _clients: list[queue.Queue] = []
@@ -48,9 +48,25 @@ def _broadcast(event: str, data: dict[str, Any] | None = None) -> None:
             _clients.remove(q)
 
 
+def _safe_scene_path(name: str, ws_dir: Path) -> Path | None:
+    """Resolve ws_dir/<name>/scene.json, rejecting traversal in ``name``."""
+    try:
+        from .workspace import _validate_name
+        _validate_name(name)
+    except KynixError:
+        return None
+    base = ws_dir.resolve()
+    scene_path = (base / name / SCENE_FILE).resolve()
+    if scene_path.parent.parent != base:
+        return None
+    return scene_path
+
+
 def _project_state(name: str, ws_dir: Path) -> dict[str, Any] | None:
     """Return the serializable state of a project."""
-    scene_path = ws_dir / name / SCENE_FILE
+    scene_path = _safe_scene_path(name, ws_dir)
+    if scene_path is None:
+        return None
     if not scene_path.is_file():
         return None
     scene = Scene.load(scene_path)
@@ -88,7 +104,9 @@ def _project_state(name: str, ws_dir: Path) -> dict[str, Any] | None:
 
 def _mesh_state(name: str, ws_dir: Path) -> dict[str, Any] | None:
     """Return tessellated mesh data for the viewer."""
-    scene_path = ws_dir / name / SCENE_FILE
+    scene_path = _safe_scene_path(name, ws_dir)
+    if scene_path is None:
+        return None
     if not scene_path.is_file():
         return None
     scene = Scene.load(scene_path)
@@ -249,22 +267,95 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_json({"ok": True})
             else:
                 self._send_json({"error": "unknown endpoint"}, 404)
-        except DoichiError as exc:
+        except KynixError as exc:
             self._send_json({"error": str(exc)}, 400)
+        except KeyError as exc:
+            self._send_json({"error": f"missing field: {exc}"}, 400)
+
+
+def _pidfile(ws_dir: Path) -> Path:
+    return ws_dir / ".kynix-server.pid"
+
+
+def _read_pidfile(ws_dir: Path) -> dict[str, Any] | None:
+    path = _pidfile(ws_dir)
+    if not path.is_file():
+        return None
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+        return {"pid": int(lines[0]), "port": int(lines[1]),
+                "host": lines[2] if len(lines) > 2 else "127.0.0.1"}
+    except (ValueError, IndexError, OSError):
+        return None
+
+
+def _pid_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+        return True
+    except (OSError, ProcessLookupError):
+        return False
+
+
+def _server_status(ws_dir: Path, default_host: str, default_port: int) -> dict[str, Any]:
+    info = _read_pidfile(ws_dir)
+    if info and _pid_alive(info["pid"]):
+        return {"running": True, "pid": info["pid"],
+                "host": info["host"], "port": info["port"],
+                "url": f"http://{info['host']}:{info['port']}/",
+                "workspace": str(ws_dir)}
+    return {"running": False, "pid": None, "host": default_host,
+            "port": default_port,
+            "url": f"http://{default_host}:{default_port}/",
+            "workspace": str(ws_dir)}
 
 
 def start_server(args) -> int:
-    """Start the viewer server. Returns 0 on success."""
+    """Start the viewer server. Returns 0 on success.
+
+    Modes: foreground (blocking), ``--background`` (detached child process,
+    pid recorded in the workspace), ``--status/--status-json`` and ``--stop``
+    (both answered from the pidfile without binding a socket).
+    """
     global _server, _server_thread
 
     ws_dir = workspace_dir(args.workspace)
     ws_dir.mkdir(parents=True, exist_ok=True)
-
     host = args.host
     port = args.port
 
+    if getattr(args, "stop", False):
+        return stop_server(ws_dir)
+    if getattr(args, "status", False) or getattr(args, "status_json", False):
+        status = _server_status(ws_dir, host, port)
+        print(json.dumps(status) if args.status_json
+              else json.dumps(status, indent=2))
+        return 0
+
+    if getattr(args, "background", False):
+        # A daemon thread would die with this process; spawn a detached
+        # child running the same CLI in foreground mode instead.
+        import subprocess
+        import sys
+
+        log_path = ws_dir / ".kynix-server.log"
+        log = open(log_path, "ab")
+        child = subprocess.Popen(
+            [sys.executable, "-m", "kynix3d.cli", "serve",
+             "--host", str(host), "--port", str(port),
+             "--workspace", str(ws_dir)],
+            stdout=log, stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL, start_new_session=True,
+        )
+        print(f"server started in background (PID {child.pid})")
+        print(f"url: http://{host}:{port}/ (may differ if the port was busy; see log)")
+        print(f"log: {log_path}")
+        if getattr(args, "open", False):
+            import webbrowser
+            webbrowser.open(f"http://{host}:{port}/")
+        return 0
+
     # Find a free port if busy
-    import socket
     while True:
         try:
             # SSE keeps one request open; a threaded server is required so API
@@ -275,46 +366,42 @@ def start_server(args) -> int:
             port += 1
             print(f"port {port - 1} busy, trying {port}")
 
+    _pidfile(ws_dir).write_text(f"{os.getpid()}\n{port}\n{host}\n", encoding="utf-8")
     url = f"http://{host}:{port}/"
-    print(f"Doichi3D viewer server running at {url}")
+    print(f"Kynix3D viewer server running at {url}")
     print(f"workspace: {ws_dir}")
-
-    if args.status or args.status_json:
-        status = {"url": url, "workspace": str(ws_dir), "port": port}
-        if args.status_json:
-            print(json.dumps(status))
-        else:
-            print(json.dumps(status, indent=2))
-        return 0
-
-    if args.background:
-        _server_thread = threading.Thread(
-            target=_server.serve_forever, daemon=True
-        )
-        _server_thread.start()
-        print(f"server started in background (PID {os.getpid()})")
-        if args.open:
-            import webbrowser
-            webbrowser.open(url)
-        return 0
-
-    # Blocking mode
+    if getattr(args, "open", False):
+        import webbrowser
+        webbrowser.open(url)
     try:
         _server.serve_forever()
     except KeyboardInterrupt:
         pass
-    _server.server_close()
+    finally:
+        _server.server_close()
+        info = _read_pidfile(ws_dir)
+        if info and info["pid"] == os.getpid():
+            _pidfile(ws_dir).unlink(missing_ok=True)
     return 0
 
 
-def stop_server() -> int:
-    """Stop the background server."""
-    global _server, _server_thread
-    if _server is None:
-        print("no server running")
+def stop_server(ws_dir: Path | None = None) -> int:
+    """Stop the background viewer server recorded in the workspace pidfile."""
+    global _server
+    ws = Path(ws_dir) if ws_dir is not None else workspace_dir()
+    info = _read_pidfile(ws)
+    if info and _pid_alive(info["pid"]):
+        import signal
+
+        os.kill(info["pid"], signal.SIGTERM)
+        print(f"stopped viewer server (PID {info['pid']})")
+    elif _server is not None:  # same-process server (embedded use)
+        _server.shutdown()
+        _server.server_close()
+        _server = None
+        print("server stopped")
         return 0
-    _server.shutdown()
-    _server.server_close()
-    _server = None
-    print("server stopped")
+    else:
+        print("no server running")
+    _pidfile(ws).unlink(missing_ok=True)
     return 0

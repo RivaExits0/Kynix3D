@@ -10,10 +10,10 @@ import os
 from pathlib import Path
 from typing import Any
 
-from .errors import DoichiError
+from .errors import KynixError
 from .scene import Scene, SCENE_FILE
 
-DEFAULT_WORKSPACE = "./doichi_projects"
+DEFAULT_WORKSPACE = "./kynix_projects"
 VALID_NAME_CHARS = set(
     "abcdefghijklmnopqrstuvwxyz"
     "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -25,7 +25,7 @@ def workspace_dir(override: str | None = None) -> Path:
     """Resolve the workspace directory."""
     if override:
         return Path(override)
-    env = os.environ.get("DOICHI3D_WORKSPACE")
+    env = os.environ.get("KYNIX3D_WORKSPACE")
     if env:
         return Path(env)
     return Path(DEFAULT_WORKSPACE)
@@ -33,9 +33,9 @@ def workspace_dir(override: str | None = None) -> Path:
 
 def _validate_name(name: str) -> None:
     if not name or not name.strip():
-        raise DoichiError("project name must not be empty")
+        raise KynixError("project name must not be empty")
     if ".." in name or "/" in name or "\\" in name:
-        raise DoichiError(
+        raise KynixError(
             f"invalid project name {name!r}: no path separators or '..' allowed"
         )
     # Allow non-ASCII letters/digits but block path tricks
@@ -46,7 +46,7 @@ def _validate_name(name: str) -> None:
             continue
         if ch in ("-", "_", " "):
             continue
-        raise DoichiError(
+        raise KynixError(
             f"invalid project name {name!r}: use letters, digits, '-', '_' "
             f"or spaces"
         )
@@ -114,6 +114,20 @@ def set_active_project(name: str, ws: str | Path | None = None) -> None:
     marker.write_text(name + "\n", encoding="utf-8")
 
 
+def _project_dir(ws: str | Path | None, name: str) -> Path:
+    """Resolve ``workspace/<name>`` with name validation + containment.
+
+    Every project operation goes through here so a name like ``../x`` can
+    never escape the workspace (delete/rename included).
+    """
+    _validate_name(name)
+    wd = workspace_dir(ws).resolve()
+    target = (wd / name).resolve()
+    if target.parent != wd:
+        raise KynixError(f"invalid project name {name!r}: escapes the workspace")
+    return target
+
+
 def create_project(
     name: str, ws: str | Path | None = None, backend: str = "auto"
 ) -> Path:
@@ -121,28 +135,25 @@ def create_project(
     _validate_name(name)
     wd = workspace_dir(ws)
     wd.mkdir(parents=True, exist_ok=True)
-    target = wd / name
+    target = _project_dir(ws, name)
     if target.exists() and any(target.iterdir()):
-        raise DoichiError(
+        raise KynixError(
             f"project {name!r} already exists in {wd}; pick another name"
         )
     target.mkdir(parents=True, exist_ok=True)
     scene = Scene(name=name, backend=backend)
-    # Atomic write: write to temp file then rename
-    tmp = target / f".{SCENE_FILE}.tmp"
-    scene.save(tmp)
-    os.replace(tmp, target / SCENE_FILE)
+    scene.save(target / SCENE_FILE)  # atomic (temp file + os.replace)
     return target
 
 
 def delete_project(name: str, ws: str | Path | None = None, yes: bool = False) -> None:
     """Delete a project folder."""
     if not yes:
-        raise DoichiError("use --yes to confirm project deletion")
+        raise KynixError("use --yes to confirm project deletion")
     wd = workspace_dir(ws)
-    target = wd / name
+    target = _project_dir(ws, name)
     if not target.is_dir():
-        raise DoichiError(f"project {name!r} not found in {wd}")
+        raise KynixError(f"project {name!r} not found in {wd}")
     import shutil
     shutil.rmtree(target)
     # Clear active if it was this project
@@ -157,12 +168,12 @@ def rename_project(old: str, new: str, ws: str | Path | None = None) -> None:
     """Rename a project."""
     _validate_name(new)
     wd = workspace_dir(ws)
-    src = wd / old
-    dst = wd / new
+    src = _project_dir(ws, old)
+    dst = _project_dir(ws, new)
     if not src.is_dir():
-        raise DoichiError(f"project {old!r} not found in {wd}")
+        raise KynixError(f"project {old!r} not found in {wd}")
     if dst.exists():
-        raise DoichiError(f"project {new!r} already exists")
+        raise KynixError(f"project {new!r} already exists")
     src.rename(dst)
     active = get_active_project(ws)
     if active == old:
@@ -173,12 +184,12 @@ def duplicate_project(old: str, new: str, ws: str | Path | None = None) -> None:
     """Duplicate a project."""
     _validate_name(new)
     wd = workspace_dir(ws)
-    src = wd / old
-    dst = wd / new
+    src = _project_dir(ws, old)
+    dst = _project_dir(ws, new)
     if not src.is_dir():
-        raise DoichiError(f"project {old!r} not found in {wd}")
+        raise KynixError(f"project {old!r} not found in {wd}")
     if dst.exists():
-        raise DoichiError(f"project {new!r} already exists")
+        raise KynixError(f"project {new!r} already exists")
     import shutil
     shutil.copytree(src, dst)
     # Reset scene name in the copy
@@ -204,7 +215,7 @@ class FileLock:
         except OSError:
             os.close(self._fd)
             self._fd = None
-            raise DoichiError(
+            raise KynixError(
                 f"could not acquire lock on {self.path}; another process "
                 f"may be using the workspace"
             )
