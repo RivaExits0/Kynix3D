@@ -18,7 +18,9 @@ pub mod query;
 pub mod rasterizer;
 pub mod scene;
 pub mod transform;
+pub mod units;
 pub mod validate;
+pub mod step_import;
 
 pub use errors::KynixError;
 pub use modify::{bevel, chamfer, shell, subdivide_catmull_clark};
@@ -27,3 +29,4 @@ pub use query::{
     clearance, features, lint, section, ClearanceReport, LintReport, PartFeatures, SectionResult,
 };
 pub use rasterizer::{apply_ssao, contact_sheet, Camera, RenderMesh};
+pub use step_import::{import_step_file, parse_step_points, step_points_to_mesh};

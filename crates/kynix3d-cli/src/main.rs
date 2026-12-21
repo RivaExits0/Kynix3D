@@ -884,6 +884,21 @@ fn build_primitive_from_scene(primitive: &str, params: &serde_json::Value) -> Re
         .get("points")
         .and_then(|v| serde_json::from_value::<Vec<[f64; 2]>>(v.clone()).ok());
     let angle = params.get("angle").and_then(|v| v.as_f64());
+    let pitch = params.get("pitch").and_then(|v| v.as_f64());
+    let thread_height = params.get("thread_height").and_then(|v| v.as_f64());
+    let profile = params
+        .get("profile")
+        .and_then(|v| serde_json::from_value::<Vec<[f64; 2]>>(v.clone()).ok());
+    let path = params
+        .get("path")
+        .and_then(|v| serde_json::from_value::<Vec<[f64; 3]>>(v.clone()).ok());
+    let count = params.get("count").and_then(|v| v.as_u64()).map(|v| v as usize);
+    let spacing = params.get("spacing").and_then(|v| v.as_f64());
+    let direction = params
+        .get("direction")
+        .and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok());
+    let text = params.get("text").and_then(|v| v.as_str().map(|s| s.to_string()));
+    let font_size = params.get("font_size").and_then(|v| v.as_f64());
     let axis = params
         .get("axis")
         .and_then(|v| v.as_str().map(|s| s.to_string()));
@@ -907,6 +922,15 @@ fn build_primitive_from_scene(primitive: &str, params: &serde_json::Value) -> Re
         width,
         points,
         angle,
+        pitch,
+        thread_height,
+        profile,
+        path,
+        count,
+        spacing,
+        direction,
+        text,
+        font_size,
     };
 
     pp.build()

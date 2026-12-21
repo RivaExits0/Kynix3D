@@ -5,8 +5,9 @@
 use crate::errors::{KynixError, Result};
 use crate::math::{Axis, Vec3};
 use crate::mesh::{
-    box_mesh, cone_mesh, cylinder_mesh, extrude_polygon_mesh, pipe_mesh, revolve_mesh, sphere_mesh,
-    torus_mesh, wedge_mesh, Mesh,
+    box_mesh, cone_mesh, cylinder_mesh, extrude_polygon_mesh, loft_mesh, pipe_mesh, pattern_linear_mesh,
+    pattern_radial_mesh, revolve_mesh, sphere_mesh, sweep_mesh, text3d_mesh, thread_mesh, torus_mesh,
+    wedge_mesh, Mesh,
 };
 
 /// Primitive kind, for scene operation-log serialization.
@@ -21,6 +22,12 @@ pub enum Primitive {
     Pipe,
     ExtrudePolygon,
     Revolve,
+    Thread,
+    Sweep,
+    Loft,
+    PatternLinear,
+    PatternRadial,
+    Text3d,
 }
 
 /// Parameters for building a primitive, serialized in scene.json ops.
@@ -44,8 +51,26 @@ pub struct PrimitiveParams {
     pub subdivisions: Option<u32>,     // sphere
     pub length: Option<f64>,           // wedge
     pub width: Option<f64>,            // wedge
-    pub points: Option<Vec<[f64; 2]>>, // extrude_polygon/revolve profile
+    pub points: Option<Vec<[f64; 2]>>, // extrude_polygon/revolve/profile
     pub angle: Option<f64>,            // revolve
+    /// Thread: pitch (distance per turn)
+    pub pitch: Option<f64>,
+    /// Thread: thread profile height
+    pub thread_height: Option<f64>,
+    /// Sweep/Loft: profile points path
+    pub profile: Option<Vec<[f64; 2]>>,
+    /// Sweep/Loft: path points
+    pub path: Option<Vec<[f64; 3]>>,
+    /// Pattern: count
+    pub count: Option<usize>,
+    /// Pattern: spacing
+    pub spacing: Option<f64>,
+    /// Pattern: direction
+    pub direction: Option<[f64; 3]>,
+    /// Text3d: text string
+    pub text: Option<String>,
+    /// Text3d: font size
+    pub font_size: Option<f64>,
 }
 
 impl PrimitiveParams {
@@ -232,6 +257,101 @@ impl PrimitiveParams {
                     m.transform(&Mat4::translation(at));
                 }
                 m.name = format!("revolve_{}", m.vertex_count());
+                Ok(m)
+            }
+            Primitive::Thread => {
+                let r = self.radius.ok_or_else(|| KynixError::InvalidDimensions)?;
+                let h = self.height.ok_or_else(|| KynixError::InvalidDimensions)?;
+                let pitch = self.pitch.unwrap_or(h / 4.0);
+                let segs = self.segments.unwrap_or(64);
+                if r <= 0.0 || h <= 0.0 || pitch <= 0.0 {
+                    return Err(KynixError::InvalidDimensions);
+                }
+                let mut m = thread_mesh(r, h, pitch, segs);
+                if let Some(at) = self.at {
+                    m.transform(&Mat4::translation(at));
+                }
+                m.name = format!("thread_{}", m.vertex_count());
+                Ok(m)
+            }
+            Primitive::Sweep => {
+                let profile = self
+                    .profile
+                    .as_ref()
+                    .ok_or_else(|| KynixError::SweepNeedsProfile)?;
+                let path = self
+                    .path
+                    .as_ref()
+                    .ok_or_else(|| KynixError::SweepNeedsPath)?;
+                let segs = self.segments.unwrap_or(32);
+                let profile: Vec<(f64, f64)> = profile.iter().map(|p| (p[0], p[1])).collect();
+                let mut m = sweep_mesh(&profile, path, segs)?;
+                if let Some(at) = self.at {
+                    m.transform(&Mat4::translation(at));
+                }
+                m.name = format!("sweep_{}", m.vertex_count());
+                Ok(m)
+            }
+            Primitive::Loft => {
+                let profiles = self
+                    .profile
+                    .as_ref()
+                    .ok_or_else(|| KynixError::LoftNeedsProfiles)?;
+                let segs = self.segments.unwrap_or(32);
+                let mut m = loft_mesh(profiles, segs)?;
+                if let Some(at) = self.at {
+                    m.transform(&Mat4::translation(at));
+                }
+                m.name = format!("loft_{}", m.vertex_count());
+                Ok(m)
+            }
+            Primitive::PatternLinear => {
+                let base = self
+                    .points
+                    .as_ref()
+                    .ok_or_else(|| KynixError::PatternNeedsBase)?;
+                let count = self.count.unwrap_or(1);
+                let spacing = self.spacing.unwrap_or(10.0);
+                let dir = self.direction.unwrap_or([1.0, 0.0, 0.0]);
+                let dir = Vec3::new(dir[0], dir[1], dir[2]).normalized();
+                let pts_f64: Vec<(f64, f64)> = base.iter().map(|p| (p[0], p[1])).collect();
+                let h = self.height.unwrap_or(10.0);
+                let mut m = pattern_linear_mesh(&pts_f64, h, count, spacing, dir)?;
+                if let Some(at) = self.at {
+                    m.transform(&Mat4::translation(at));
+                }
+                m.name = format!("pattern_linear_{}", m.vertex_count());
+                Ok(m)
+            }
+            Primitive::PatternRadial => {
+                let base = self
+                    .points
+                    .as_ref()
+                    .ok_or_else(|| KynixError::PatternNeedsBase)?;
+                let count = self.count.unwrap_or(6);
+                let segs = self.segments.unwrap_or(32);
+                let pts_f64: Vec<(f64, f64)> = base.iter().map(|p| (p[0], p[1])).collect();
+                let h = self.height.unwrap_or(10.0);
+                let mut m = pattern_radial_mesh(&pts_f64, h, count, segs)?;
+                if let Some(at) = self.at {
+                    m.transform(&Mat4::translation(at));
+                }
+                m.name = format!("pattern_radial_{}", m.vertex_count());
+                Ok(m)
+            }
+            Primitive::Text3d => {
+                let text = self
+                    .text
+                    .as_ref()
+                    .ok_or_else(|| KynixError::Text3dNeedsText)?;
+                let size = self.font_size.unwrap_or(10.0);
+                let h = self.height.unwrap_or(2.0);
+                let segs = self.segments.unwrap_or(32);
+                let mut m = text3d_mesh(text, size, h, segs)?;
+                if let Some(at) = self.at {
+                    m.transform(&Mat4::translation(at));
+                }
+                m.name = format!("text3d_{}", m.vertex_count());
                 Ok(m)
             }
         }

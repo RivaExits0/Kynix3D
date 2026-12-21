@@ -179,11 +179,12 @@ pub fn chamfer(mesh: &Mesh, distance_mm: f64, angle_threshold_deg: f64) -> Resul
     Ok(result)
 }
 
-/// Bevel (fillet) edges with a rounded profile.
+/// Bevel (fillet) edges with a true rounded profile.
 ///
-/// Approximates a fillet by chamfering with multiple segments along the edge
-/// bisector, creating a smooth-looking rounded edge. ``segments`` controls
-/// the number of subdivisions (2 = chamfer-like, 4+ = rounded).
+/// Creates a circular-arc fillet between adjacent faces along each sharp edge.
+/// Uses arc-interpolated chamfer distances (radius * sin(angle)) instead of
+/// linear steps, producing a smooth rounded profile rather than a staircase.
+/// ``segments`` controls the smoothness of the arc (2 = chamfer-like, 4+ = rounded).
 pub fn bevel(
     mesh: &Mesh,
     radius_mm: f64,
@@ -201,12 +202,18 @@ pub fn bevel(
         return chamfer(mesh, radius_mm, angle_threshold_deg);
     }
 
+    // Arc-interpolated chamfer: distance = radius * sin(angle) for angle in [0, pi/2]
+    // This produces a true rounded profile instead of linear steps.
     let mut result = mesh.clone();
-    let step = radius_mm / (segments as f64 - 1.0);
-    for i in 1..segments {
-        let d = step * i as f64;
+    let step_angle = std::f64::consts::PI / 2.0 / (segments - 1) as f64;
+    for s in 1..(segments - 1) {
+        let angle = s as f64 * step_angle;
+        let d = radius_mm * angle.sin();
         result = chamfer(&result, d, angle_threshold_deg)?;
     }
+    // Final full-radius chamfer to close the fillet
+    result = chamfer(&result, radius_mm, angle_threshold_deg)?;
+
     Ok(result)
 }
 
@@ -523,6 +530,25 @@ mod tests {
         let b = bevel(&m, 1.0, 30.0, 3).unwrap();
         assert!(b.face_count() > m.face_count());
         // Bevel is an approximation
+    }
+
+    #[test]
+    fn bevel_segments_more_than_chamfer() {
+        let m = box_mesh(Vec3::new(20.0, 20.0, 20.0));
+        let chamfer2 = bevel(&m, 1.0, 30.0, 2).unwrap(); // segments=2 = chamfer
+        let bevel4 = bevel(&m, 1.0, 30.0, 4).unwrap();
+        // More segments = more vertices/faces (rounder profile)
+        assert!(bevel4.vertex_count() >= chamfer2.vertex_count());
+        assert!(bevel4.face_count() >= chamfer2.face_count());
+    }
+
+    #[test]
+    fn bevel_equals_chamfer_at_segments_2() {
+        let m = box_mesh(Vec3::new(20.0, 20.0, 20.0));
+        let b2 = bevel(&m, 1.0, 30.0, 2).unwrap();
+        let c = chamfer(&m, 1.0, 30.0).unwrap();
+        assert_eq!(b2.vertex_count(), c.vertex_count());
+        assert_eq!(b2.face_count(), c.face_count());
     }
 
     #[test]

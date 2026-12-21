@@ -1,0 +1,68 @@
+# GBNF grammar for Sculta-Pipe (Kynix3D declarative pipe language)
+# Use with `sculta spec --gbnf` or LLM constrained decoding.
+
+root ::= pipe_expr
+
+pipe_expr ::= primitive ("|" pipe_op)*
+
+primitive ::= "box" "(" number "," number "," number ")"
+            | "cube" "(" number "," number "," number ")"
+            | "cylinder" "(" number "," number ")"
+            | "cyl" "(" number "," number ")"
+            | "sphere" "(" number ")"
+            | "cone" "(" number "," number "," number ")"
+            | "torus" "(" number "," number ")"
+            | "wedge" "(" number "," number "," number ")"
+            | "pipe" "(" number "," number "," number ")"
+            | "polygon" "(" ")"  # needs points param
+            | "extrude_polygon" "(" ")"
+            | "revolve" "(" ")"
+            | "thread" "(" number "," number "," number ")"
+            | "sweep" "(" ")"
+            | "loft" "(" ")"
+            | "pattern_linear" "(" ")"
+            | "pattern_radial" "(" ")"
+            | "text3d" "(" ")"
+
+pipe_op ::= boolean_op
+          | transform_op
+          | material_op
+          | placement_op
+
+boolean_op ::= "cut" "(" pipe_expr ")"
+             | "cut" "(" pipe_expr "," "strict" "=" "true" ")"
+             | "cut" "(" pipe_expr "," "strict" "=" "false" ")"
+             | "union" "(" pipe_expr ")"
+             | "intersect" "(" pipe_expr ")"
+
+transform_op ::= "move" "(" "by" "=" "[" number "," number "," number "]"
+               | "rotate" "(" "deg" "=" number ["," "axis" "=" axis] ")"
+               | "scale" "(" "factor" "=" number ")"
+               | "mirror" "(" "axis" "=" axis ")"
+               | "subdivide" "(" ["levels" "=" number] ")"
+               | "chamfer" "(" "distance" "=" number ["," "angle" "=" number] ["," "selector" "=" selector] ")"
+               | "bevel" "(" "radius" "=" number ["," "angle" "=" number] ["," "segments" "=" number] ["," "selector" "=" selector] ")"
+               | "shell" "(" "thickness" "=" number ")"
+
+material_op ::= "mat" "(" string ["," params] ")"
+
+placement_op ::= "on" "(" string ")"
+               | "align" "(" axis "," position "," string ")"
+
+selector ::= "vertical" | "top_rim" | "bottom_rim" | "outer_rim" | "top" | "sides" | "all"
+
+axis ::= "X" | "Y" | "Z"
+
+position ::= "min" | "center" | "max"
+
+params ::= param ("," param)*
+
+param ::= identifier "=" value
+
+identifier ::= [a-zA-Z_][a-zA-Z0-9_]*
+
+value ::= number | string | "[" number ("," number)* "]"
+
+number ::= [0-9]+ ("." [0-9]+)? ([eE] [-+]? [0-9]+)?
+
+string ::= '"' [^"]* '"'

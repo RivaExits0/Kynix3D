@@ -352,6 +352,14 @@ pub fn boolean(target: &Mesh, tool: &Mesh, op: BoolOp) -> Result<Mesh> {
     result.remove_unreferenced_vertices();
     result.fix_normals();
 
+    // Simplify coplanar adjacent triangles (Link-Condition) to clean up
+    // union/intersect results where both meshes contribute to the same surface.
+    result = crate::mesh::simplify_coplanar(&result);
+
+    // Remove duplicate triangles (same vertex set, any winding) that can appear
+    // when both operands contribute overlapping surface triangles in union/intersect.
+    result.dedup_triangles();
+
     if result.face_count() == 0 {
         return Err(KynixError::EmptyTessellation);
     }

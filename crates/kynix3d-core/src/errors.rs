@@ -73,6 +73,21 @@ pub enum KynixError {
     #[error("revolve profile needs at least 3 points")]
     RevolveNeedsThreePoints,
 
+    #[error("sweep needs a profile")]
+    SweepNeedsProfile,
+
+    #[error("sweep needs a path")]
+    SweepNeedsPath,
+
+    #[error("loft needs profiles")]
+    LoftNeedsProfiles,
+
+    #[error("pattern needs a base profile")]
+    PatternNeedsBase,
+
+    #[error("text3d needs a text string")]
+    Text3dNeedsText,
+
     #[error("clip parsing failed: use e.g. --clip z<12 or --clip x>=0")]
     ClipParseFailed,
 

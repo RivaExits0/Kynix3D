@@ -191,6 +191,21 @@ fn tool_add(args: &Value, sess: &mut Session) -> Result<Value> {
             .get("points")
             .and_then(|v| serde_json::from_value::<Vec<[f64; 2]>>(v.clone()).ok()),
         angle: args.get("angle").and_then(|v| v.as_f64()),
+        pitch: args.get("pitch").and_then(|v| v.as_f64()),
+        thread_height: args.get("thread_height").and_then(|v| v.as_f64()),
+        profile: args
+            .get("profile")
+            .and_then(|v| serde_json::from_value::<Vec<[f64; 2]>>(v.clone()).ok()),
+        path: args
+            .get("path")
+            .and_then(|v| serde_json::from_value::<Vec<[f64; 3]>>(v.clone()).ok()),
+        count: args.get("count").and_then(|v| v.as_u64()).map(|v| v as usize),
+        spacing: args.get("spacing").and_then(|v| v.as_f64()),
+        direction: args
+            .get("direction")
+            .and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok()),
+        text: args.get("text").and_then(|v| v.as_str().map(|s| s.to_string())),
+        font_size: args.get("font_size").and_then(|v| v.as_f64()),
     };
 
     let mesh = pp.build()?;
@@ -845,6 +860,21 @@ fn build_mesh_from_params(primitive: &str, params: &Value) -> Result<Mesh> {
             .get("points")
             .and_then(|v| serde_json::from_value::<Vec<[f64; 2]>>(v.clone()).ok()),
         angle: params.get("angle").and_then(|v| v.as_f64()),
+        pitch: params.get("pitch").and_then(|v| v.as_f64()),
+        thread_height: params.get("thread_height").and_then(|v| v.as_f64()),
+        profile: params
+            .get("profile")
+            .and_then(|v| serde_json::from_value::<Vec<[f64; 2]>>(v.clone()).ok()),
+        path: params
+            .get("path")
+            .and_then(|v| serde_json::from_value::<Vec<[f64; 3]>>(v.clone()).ok()),
+        count: params.get("count").and_then(|v| v.as_u64()).map(|v| v as usize),
+        spacing: params.get("spacing").and_then(|v| v.as_f64()),
+        direction: params
+            .get("direction")
+            .and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok()),
+        text: params.get("text").and_then(|v| v.as_str().map(|s| s.to_string())),
+        font_size: params.get("font_size").and_then(|v| v.as_f64()),
     };
 
     pp.build()

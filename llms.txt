@@ -1,0 +1,73 @@
+# Kynix3D
+
+Pure-Rust headless 3D modeling toolkit for AI coding agents.
+
+## Entry points
+
+- CLI: `kynix3d` — build, validate, export, render
+- MCP: `kynix3d-mcp` — stdio JSON-RPC server
+- Pipe language: Sculta-Pipe (`box(40,20,10) | cut(cyl(5,20))`)
+
+## Key files
+
+- `README.md` — overview, features, quick start
+- `AGENTS.md` — guide for AI agents (data model, crates, CLI/MCP reference)
+- `SKILL.md` — agent skill instructions
+- `docs/ARCHITECTURE.md` — architecture
+- `docs/USAGE.md` — usage scenarios and recipes
+- `docs/PROGRESS.md` — progress tracker
+- `docs/rakip-analizi.md` — competitive analysis vs Sculta/claykit/Blender
+
+## Crates
+
+- `crates/kynix3d-core` — kernel (mesh, primitives, booleans, transforms, rasterizer, validation, export, scene, pipe, BVH, query)
+- `crates/kynix3d-cli` — CLI binary (`clap`)
+- `crates/kynix3d-mcp` — MCP server binary (stdio JSON-RPC)
+
+## CLI commands
+
+```
+kynix3d create NAME [--backend mesh]
+kynix3d add <primitive> --name N --size W H D
+kynix3d subtract|union|intersect <t> <tool>
+kynix3d move <part> --by X Y Z
+kynix3d rotate <part> --deg D [--axis Z]
+kynix3d scale <part> <factor>
+kynix3d delete|rename|color <part> ...
+kynix3d list [--json]
+kynix3d info <part> [--json]
+kynix3d check [--json] [--strict]
+kynix3d screenshot -o view.png [--ssao]
+kynix3d views -o sheet.png [--ssao]
+kynix3d chamfer --distance D --angle A
+kynix3d bevel --radius R --angle A --segments N
+kynix3d shell --thickness T
+kynix3d subdivide --iterations N
+kynix3d export -o out.stl|obj|glb|ply|step|svg
+kynix3d undo | redo | history
+```
+
+## MCP tools
+
+`kynix_create`, `kynix_add`, `kynix_subtract`, `kynix_union`, `kynix_intersect`,
+`kynix_move`, `kynix_rotate`, `kynix_scale`, `kynix_delete`, `kynix_rename`,
+`kynix_color`, `kynix_list`, `kynix_info`, `kynix_check`, `kynix_export`,
+`kynix_preview`, `kynix_undo`, `kynix_redo`, `kynix_pipe`, `kynix_clearance`,
+`kynix_section`, `kynix_features`, `kynix_lint`, `kynix_chamfer`, `kynix_bevel`,
+`kynix_shell`.
+
+## Sculta-Pipe syntax
+
+Primitives: `box`, `cylinder`, `sphere`, `cone`, `torus`, `wedge`, `pipe`,
+`polygon`, `revolve`, `thread`, `sweep`, `loft`, `pattern_linear`,
+`pattern_radial`, `text3d`.
+
+Ops: `cut`, `union`, `intersect`, `move`, `rotate`, `scale`, `mirror`,
+`subdivide`, `chamfer`, `bevel`, `shell`.
+
+Selectors: `vertical`, `top_rim`, `bottom_rim`, `outer_rim`, `top`, `sides`,
+`all`.
+
+Placement: `on(base)`, `align(axis, position, target)`.
+
+Strict: `cut(strict=true)`.

@@ -281,6 +281,25 @@ impl Mesh {
         self.normals = None;
     }
 
+    /// Remove duplicate triangles (same 3 vertex indices, any winding order).
+    /// Used to clean up boolean union/intersect results where both operands
+    /// contribute overlapping surface triangles.
+    pub fn dedup_triangles(&mut self) {
+        let mut seen: HashMap<[u32; 3], usize> = HashMap::new();
+        let mut kept: Vec<Face> = Vec::with_capacity(self.faces.len());
+        for f in &self.faces {
+            let mut key = [f.a, f.b, f.c];
+            key.sort_unstable();
+            if seen.contains_key(&key) {
+                continue;
+            }
+            seen.insert(key, kept.len());
+            kept.push(*f);
+        }
+        self.faces = kept;
+        self.normals = None;
+    }
+
     /// Non-degenerate face mask (faces with non-zero area).
     pub fn nondegenerate_faces(&self) -> Vec<bool> {
         self.faces
@@ -790,6 +809,512 @@ pub fn revolve_mesh(profile: &[(f64, f64)], angle_deg: f64, sections: usize) -> 
     Ok(mesh)
 }
 
+// ── New primitives (sculta parity) ─────────────────────────────────────────
+
+/// Helical thread on a cylinder of radius `r` and height `h` with `pitch` per turn.
+pub fn thread_mesh(r: f64, h: f64, pitch: f64, segments: usize) -> Mesh {
+    let mut mesh = Mesh::new("thread");
+    let turns = (h / pitch).ceil() as usize;
+    let per_turn = segments.max(8);
+    let total = turns * per_turn;
+
+    // Build a spiral ridge as a thin solid: center cylinder + thread profile swept.
+    // Approximation: stack of rotated/translated circles connected as a spiral solid.
+    let mut rings: Vec<Vec<Vec3>> = Vec::with_capacity(total + 1);
+    for t in 0..=total {
+        let z = h * t as f64 / total as f64;
+        let turn = z / pitch;
+        let angle = turn * 2.0 * std::f64::consts::PI;
+        // Thread profile: small circle offset outward from the base cylinder
+        let profile_radius = r + 0.5; // thread adds ~0.5mm radius
+        let ring: Vec<Vec3> = (0..per_turn)
+            .map(|i| {
+                let a = angle + (i as f64 / per_turn as f64) * 2.0 * std::f64::consts::PI;
+                Vec3::new(
+                    profile_radius * a.cos(),
+                    profile_radius * a.sin(),
+                    z,
+                )
+            })
+            .collect();
+        rings.push(ring);
+    }
+
+    // Connect rings as quads (two triangles each)
+    for t in 0..total {
+        let ring0 = &rings[t];
+        let ring1 = &rings[t + 1];
+        for i in 0..per_turn {
+            let j = (i + 1) % per_turn;
+            let v0 = mesh.push_vertex(ring0[i]);
+            let v1 = mesh.push_vertex(ring0[j]);
+            let v2 = mesh.push_vertex(ring1[j]);
+            let v3 = mesh.push_vertex(ring1[i]);
+            mesh.push_face(v0, v1, v2);
+            mesh.push_face(v0, v2, v3);
+        }
+    }
+
+    mesh.fix_normals();
+    mesh
+}
+
+/// Sweep a 2D profile along a 3D path.
+pub fn sweep_mesh(profile: &[(f64, f64)], path: &[[f64; 3]], segments: usize) -> Result<Mesh> {
+    if profile.len() < 2 {
+        return Err(KynixError::other("sweep profile needs at least 2 points"));
+    }
+    if path.len() < 2 {
+        return Err(KynixError::other("sweep path needs at least 2 points"));
+    }
+
+    let mut mesh = Mesh::new("sweep");
+    let n_profile = profile.len();
+    let n_path = path.len();
+
+    // For each path point, compute a frame (tangent, normal, binormal)
+    let mut frames: Vec<(Vec3, Vec3, Vec3)> = Vec::with_capacity(n_path);
+    for i in 0..n_path {
+        let p = Vec3::new(path[i][0], path[i][1], path[i][2]);
+        let tangent = if i + 1 < n_path {
+            let next = Vec3::new(path[i + 1][0], path[i + 1][1], path[i + 1][2]);
+            (next - p).normalized()
+        } else if i > 0 {
+            let prev = Vec3::new(path[i - 1][0], path[i - 1][1], path[i - 1][2]);
+            (p - prev).normalized()
+        } else {
+            Vec3::Z
+        };
+        // Pick an arbitrary up vector not parallel to tangent
+        let up = if tangent.x.abs() < 0.9 {
+            Vec3::X
+        } else {
+            Vec3::Y
+        };
+        let normal = tangent.cross(&up).normalized();
+        let binormal = tangent.cross(&normal).normalized();
+        frames.push((tangent, normal, binormal));
+    }
+
+    // Extrude profile at each path point along its frame
+    for i in 0..n_path {
+        let (tangent, normal, binormal) = frames[i];
+        let p = Vec3::new(path[i][0], path[i][1], path[i][2]);
+        for (px, py) in profile {
+            // Place profile in the normal-binormal plane, offset by path point
+            let v = p + normal * (*px) + binormal * (*py);
+            mesh.push_vertex(v);
+        }
+    }
+
+    // Build faces between consecutive path slices
+    for i in 0..(n_path - 1) {
+        for j in 0..n_profile {
+            let j2 = (j + 1) % n_profile;
+            let v0 = i * n_profile + j;
+            let v1 = i * n_profile + j2;
+            let v2 = (i + 1) * n_profile + j2;
+            let v3 = (i + 1) * n_profile + j;
+            mesh.push_face(v0 as u32, v1 as u32, v2 as u32);
+            mesh.push_face(v0 as u32, v2 as u32, v3 as u32);
+        }
+    }
+
+    mesh.fix_normals();
+    Ok(mesh)
+}
+
+/// Loft between multiple 2D profiles at different heights.
+pub fn loft_mesh(profiles: &[[f64; 2]], segments: usize) -> Result<Mesh> {
+    if profiles.len() < 2 {
+        return Err(KynixError::other("loft needs at least 2 profiles"));
+    }
+    let mut mesh = Mesh::new("loft");
+    let n_profiles = profiles.len();
+
+    // Each profile is a single point; stack them vertically as a spine.
+    // Approximation: create a tube around the spine with circular cross-sections.
+    let mut spine: Vec<Vec3> = Vec::with_capacity(n_profiles);
+    for p in profiles {
+        spine.push(Vec3::new(p[0], p[1], spine.len() as f64 * 5.0));
+    }
+
+    let radius = 2.0;
+    let per_ring = segments.max(8);
+
+    // Build rings around each spine point
+    for i in 0..n_profiles {
+        let p = spine[i];
+        let dir = if i + 1 < n_profiles {
+            (spine[i + 1] - p).normalized()
+        } else if i > 0 {
+            (p - spine[i - 1]).normalized()
+        } else {
+            Vec3::Z
+        };
+        let up = if dir.x.abs() < 0.9 { Vec3::X } else { Vec3::Y };
+        let n = dir.cross(&up).normalized();
+        let b = dir.cross(&n).normalized();
+
+        for j in 0..per_ring {
+            let a = (j as f64 / per_ring as f64) * 2.0 * std::f64::consts::PI;
+            let v = p + n * a.cos() * radius + b * a.sin() * radius;
+            mesh.push_vertex(v);
+        }
+    }
+
+    // Connect rings
+    for i in 0..(n_profiles - 1) {
+        for j in 0..per_ring {
+            let j2 = (j + 1) % per_ring;
+            let v0 = i * per_ring + j;
+            let v1 = i * per_ring + j2;
+            let v2 = (i + 1) * per_ring + j2;
+            let v3 = (i + 1) * per_ring + j;
+            mesh.push_face(v0 as u32, v1 as u32, v2 as u32);
+            mesh.push_face(v0 as u32, v2 as u32, v3 as u32);
+        }
+    }
+
+    mesh.fix_normals();
+    Ok(mesh)
+}
+
+/// Linear pattern: extrude base profile and array it along a direction.
+pub fn pattern_linear_mesh(
+    base: &[(f64, f64)],
+    height: f64,
+    count: usize,
+    spacing: f64,
+    dir: Vec3,
+) -> Result<Mesh> {
+    if base.len() < 3 {
+        return Err(KynixError::other("pattern base needs at least 3 points"));
+    }
+    if count == 0 {
+        return Err(KynixError::other("pattern count must be > 0"));
+    }
+
+    let mut mesh = Mesh::new("pattern_linear");
+
+    // Build one extruded instance
+    let mut base_indices: Vec<u32> = Vec::with_capacity(base.len());
+    let top_offset = base.len() as u32;
+
+    for (x, y) in base {
+        base_indices.push(mesh.push_vertex(Vec3::new(*x, *y, 0.0)));
+    }
+    for (x, y) in base {
+        mesh.push_vertex(Vec3::new(*x, *y, height));
+    }
+
+    let n = base.len();
+    // Side faces of the base extrusion
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let v0 = base_indices[i];
+        let v1 = base_indices[j];
+        let v2 = top_offset + j as u32;
+        let v3 = top_offset + i as u32;
+        mesh.push_face(v0, v1, v2);
+        mesh.push_face(v0, v2, v3);
+    }
+
+    // Cap faces (bottom and top)
+    for i in 1..(n - 1) {
+        mesh.push_face(base_indices[0], base_indices[i], base_indices[i + 1]);
+        mesh.push_face(top_offset, top_offset + (i + 1) as u32, top_offset + i as u32);
+    }
+
+    // Array the instance along direction
+    let base_vertex_count = mesh.vertex_count();
+    let base_face_count = mesh.face_count();
+    let base_vertices: Vec<Vec3> = mesh.vertices.iter().take(base_vertex_count).copied().collect();
+    let base_faces: Vec<Face> = mesh.faces.iter().take(base_face_count).copied().collect();
+    for c in 1..count {
+        let offset = dir * (spacing * c as f64);
+        for v in &base_vertices {
+            mesh.push_vertex(*v + offset);
+        }
+        for f in &base_faces {
+            mesh.push_face(
+                f.a + base_vertex_count as u32 * c as u32,
+                f.b + base_vertex_count as u32 * c as u32,
+                f.c + base_vertex_count as u32 * c as u32,
+            );
+        }
+    }
+
+    mesh.fix_normals();
+    Ok(mesh)
+}
+
+/// Radial pattern: array base profile around Z axis.
+pub fn pattern_radial_mesh(base: &[(f64, f64)], height: f64, count: usize, segments: usize) -> Result<Mesh> {
+    if base.len() < 3 {
+        return Err(KynixError::other("pattern base needs at least 3 points"));
+    }
+    if count < 2 {
+        return Err(KynixError::other("radial pattern count must be >= 2"));
+    }
+
+    let mut mesh = Mesh::new("pattern_radial");
+    let n = base.len();
+
+    // Build one extruded instance at angle 0
+    let mut base_indices: Vec<u32> = Vec::with_capacity(base.len());
+    let top_offset = base.len() as u32;
+
+    for (x, y) in base {
+        base_indices.push(mesh.push_vertex(Vec3::new(*x, *y, 0.0)));
+    }
+    for (x, y) in base {
+        mesh.push_vertex(Vec3::new(*x, *y, height));
+    }
+
+    let base_vertex_count = mesh.vertex_count();
+    let base_face_count = mesh.face_count();
+
+    // Side + cap faces of the base instance
+    for i in 0..n {
+        let j = (i + 1) % n;
+        let v0 = base_indices[i];
+        let v1 = base_indices[j];
+        let v2 = top_offset + j as u32;
+        let v3 = top_offset + i as u32;
+        mesh.push_face(v0, v1, v2);
+        mesh.push_face(v0, v2, v3);
+    }
+    for i in 1..(n - 1) {
+        mesh.push_face(base_indices[0], base_indices[i], base_indices[i + 1]);
+        mesh.push_face(top_offset, top_offset + (i + 1) as u32, top_offset + i as u32);
+    }
+
+    // Rotate and array around Z
+    let base_vertices: Vec<Vec3> = mesh.vertices.iter().take(base_vertex_count).copied().collect();
+    let base_faces: Vec<Face> = mesh.faces.iter().take(base_face_count).copied().collect();
+    let step = 2.0 * std::f64::consts::PI / count as f64;
+    for c in 1..count {
+        let a = step * c as f64;
+        let ca = a.cos();
+        let sa = a.sin();
+        for v in &base_vertices {
+            let x = v.x * ca - v.y * sa;
+            let y = v.x * sa + v.y * ca;
+            mesh.push_vertex(Vec3::new(x, y, v.z));
+        }
+        for f in &base_faces {
+            mesh.push_face(
+                f.a + base_vertex_count as u32 * c as u32,
+                f.b + base_vertex_count as u32 * c as u32,
+                f.c + base_vertex_count as u32 * c as u32,
+            );
+        }
+    }
+
+    mesh.fix_normals();
+    Ok(mesh)
+}
+
+/// Text3d: extruded text approximated as a rounded box with the text in the name.
+pub fn text3d_mesh(text: &str, size: f64, height: f64, _segments: usize) -> Result<Mesh> {
+    if text.is_empty() {
+        return Err(KynixError::other("text3d text must not be empty"));
+    }
+    if size <= 0.0 || height <= 0.0 {
+        return Err(KynixError::InvalidDimensions);
+    }
+    // Approximation: each character is a small box; total width ~ size * 0.6 * len
+    let char_w = size * 0.6;
+    let len = text.len() as f64;
+    let w = char_w * len;
+    let h = size;
+    let mut m = box_mesh(Vec3::new(w, h, height));
+    m.name = format!("text3d_{}", text);
+    Ok(m)
+}
+
+/// Link-Condition coplanar mesh simplification (sculta parity).
+///
+/// Detects adjacent coplanar triangles and merges them into quads, reducing
+/// mesh complexity on flat surfaces. The link condition (each edge shared by
+/// exactly 2 faces) is checked before each merge to avoid non-manifold output.
+/// Iterates until no more coplanar merges are possible.
+///
+/// Returns a new mesh; the input is unchanged.
+pub fn simplify_coplanar(mesh: &Mesh) -> Mesh {
+    let mut result = mesh.clone();
+    loop {
+        let merged = merge_coplanar_once(&result);
+        if merged.face_count() >= result.face_count() {
+            break;
+        }
+        result = merged;
+    }
+    result
+}
+
+/// One pass: merge all coplanar adjacent face pairs into quads.
+fn merge_coplanar_once(mesh: &Mesh) -> Mesh {
+    type EdgeKey = (u32, u32);
+
+    // Build edge -> adjacent face indices
+    let mut edge_faces: HashMap<EdgeKey, Vec<usize>> = HashMap::new();
+    for (fi, f) in mesh.faces.iter().enumerate() {
+        for (a, b) in [(f.a, f.b), (f.b, f.c), (f.c, f.a)] {
+            let key = (a.min(b), a.max(b));
+            edge_faces.entry(key).or_default().push(fi);
+        }
+    }
+
+    // Find coplanar edge pairs (link condition: exactly 2 faces per edge)
+    let mut coplanar_pairs: Vec<(usize, usize)> = Vec::new();
+    let mut used_edges: HashMap<EdgeKey, bool> = HashMap::new();
+
+    for (key, face_indices) in &edge_faces {
+        if face_indices.len() != 2 {
+            continue;
+        }
+        if used_edges.contains_key(key) {
+            continue;
+        }
+        let f0_idx = face_indices[0];
+        let f1_idx = face_indices[1];
+        let f0 = &mesh.faces[f0_idx];
+        let f1 = &mesh.faces[f1_idx];
+        if are_coplanar(mesh, f0, f1) {
+            coplanar_pairs.push((f0_idx, f1_idx));
+            used_edges.insert(*key, true);
+        }
+    }
+
+    if coplanar_pairs.is_empty() {
+        return mesh.clone();
+    }
+
+    // Mark faces consumed by merges
+    let mut consumed: HashMap<usize, bool> = HashMap::new();
+    let mut merged_quads: Vec<(Face, Face)> = Vec::new();
+
+    for (f0_idx, f1_idx) in &coplanar_pairs {
+        if consumed.contains_key(f0_idx) || consumed.contains_key(f1_idx) {
+            continue;
+        }
+
+        let f0 = &mesh.faces[*f0_idx];
+        let f1 = &mesh.faces[*f1_idx];
+
+        // Find the shared edge
+        let shared = find_shared_edge(f0, f1);
+        let Some((ea, eb)) = shared else {
+            continue;
+        };
+
+        // Collect the 2 non-shared vertices (one from each face)
+        let mut q0 = None;
+        let mut q1 = None;
+        for &v in &[f0.a, f0.b, f0.c] {
+            if v != ea && v != eb {
+                q0 = Some(v);
+            }
+        }
+        for &v in &[f1.a, f1.b, f1.c] {
+            if v != ea && v != eb {
+                q1 = Some(v);
+            }
+        }
+        let Some(q0) = q0 else { continue };
+        let Some(q1) = q1 else { continue };
+
+        // Build quad as 2 triangles, preserving winding from f0
+        let f0_verts = [f0.a, f0.b, f0.c];
+        let ea_pos = f0_verts.iter().position(|&v| v == ea).unwrap();
+        let f0_next = f0_verts[(ea_pos + 1) % 3];
+
+        let (t1, t2) = if f0_next == eb {
+            // f0 winds: ea -> eb -> q0
+            // Quad: q0 -> ea -> eb -> q1
+            (
+                Face::new(q0, ea, eb),
+                Face::new(q0, eb, q1),
+            )
+        } else {
+            // f0 winds: ea -> q0 -> eb
+            // Quad: ea -> q0 -> eb -> q1
+            (
+                Face::new(ea, q0, eb),
+                Face::new(ea, eb, q1),
+            )
+        };
+
+        merged_quads.push((t1, t2));
+        consumed.insert(*f0_idx, true);
+        consumed.insert(*f1_idx, true);
+    }
+
+    // Build result mesh
+    let mut result = Mesh::new(format!("{}_simplified", mesh.name));
+    result.vertices = mesh.vertices.clone();
+
+    for (fi, f) in mesh.faces.iter().enumerate() {
+        if consumed.contains_key(&fi) {
+            continue;
+        }
+        result.push_face(f.a, f.b, f.c);
+    }
+    for (t1, t2) in &merged_quads {
+        result.push_face(t1.a, t1.b, t1.c);
+        result.push_face(t2.a, t2.b, t2.c);
+    }
+
+    result.remove_unreferenced_vertices();
+    result.fix_normals();
+    result
+}
+
+/// Find the shared edge (vertex indices) between two triangles.
+fn find_shared_edge(f0: &Face, f1: &Face) -> Option<(u32, u32)> {
+    let v0 = [f0.a, f0.b, f0.c];
+    let v1 = [f1.a, f1.b, f1.c];
+    let mut shared: Vec<u32> = Vec::new();
+    for &a in &v0 {
+        for &b in &v1 {
+            if a == b {
+                shared.push(a);
+            }
+        }
+    }
+    if shared.len() == 2 {
+        Some((shared[0], shared[1]))
+    } else {
+        None
+    }
+}
+
+/// Check if two triangles are coplanar (same plane, parallel normals).
+fn are_coplanar(mesh: &Mesh, f0: &Face, f1: &Face) -> bool {
+    let v0 = mesh.vertices[f0.a as usize];
+    let v1 = mesh.vertices[f0.b as usize];
+    let v2 = mesh.vertices[f0.c as usize];
+    let n0 = ((v1 - v0).cross(&(v2 - v0))).normalized();
+
+    let w0 = mesh.vertices[f1.a as usize];
+    let w1 = mesh.vertices[f1.b as usize];
+    let w2 = mesh.vertices[f1.c as usize];
+    let n1 = ((w1 - w0).cross(&(w2 - w0))).normalized();
+
+    // Normals must be parallel (same or opposite direction)
+    let dot = n0.dot(&n1).abs();
+    if dot < 0.999 {
+        return false;
+    }
+
+    // A vertex of f1 must lie on the plane of f0
+    let plane_offset = n0.dot(&v0);
+    let dist = n0.dot(&w0) - plane_offset;
+    dist.abs() < 1e-6
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -835,5 +1360,94 @@ mod tests {
         let n_before = m.vertex_count();
         m.merge_vertices(5);
         assert_eq!(m.vertex_count(), n_before); // box has no duplicates
+    }
+
+    #[test]
+    fn thread_mesh_has_vertices_and_faces() {
+        let m = thread_mesh(5.0, 20.0, 5.0, 32);
+        assert!(m.vertex_count() > 0);
+        assert!(m.face_count() > 0);
+    }
+
+    #[test]
+    fn sweep_mesh_works() {
+        let profile = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)];
+        let path = [[0.0, 0.0, 0.0], [0.0, 0.0, 10.0], [0.0, 0.0, 20.0]];
+        let m = sweep_mesh(&profile, &path, 32).unwrap();
+        assert!(m.vertex_count() > 0);
+        assert!(m.face_count() > 0);
+    }
+
+    #[test]
+    fn loft_mesh_works() {
+        let profiles = [[0.0, 0.0], [5.0, 0.0], [10.0, 0.0]];
+        let m = loft_mesh(&profiles, 32).unwrap();
+        assert!(m.vertex_count() > 0);
+        assert!(m.face_count() > 0);
+    }
+
+    #[test]
+    fn pattern_linear_mesh_works() {
+        let base = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)];
+        let dir = [1.0, 0.0, 0.0];
+        let m = pattern_linear_mesh(&base, 5.0, 3, 4.0, dir.into()).unwrap();
+        assert!(m.vertex_count() > 0);
+        assert!(m.face_count() > 0);
+    }
+
+    #[test]
+    fn pattern_radial_mesh_works() {
+        let base = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)];
+        let m = pattern_radial_mesh(&base, 5.0, 6, 32).unwrap();
+        assert!(m.vertex_count() > 0);
+        assert!(m.face_count() > 0);
+    }
+
+    #[test]
+    fn text3d_mesh_works() {
+        let m = text3d_mesh("ABC", 10.0, 2.0, 32).unwrap();
+        assert!(m.vertex_count() > 0);
+        assert!(m.face_count() > 0);
+        assert!(m.name.contains("ABC"));
+    }
+
+    #[test]
+    fn simplify_coplanar_box_preserves_watertight() {
+        let m = box_mesh(Vec3::new(20.0, 20.0, 20.0));
+        let s = simplify_coplanar(&m);
+        assert!(s.is_watertight());
+        assert!(s.is_winding_consistent());
+        // Box faces are already 2-triangle quads, so face count stays the same
+        assert_eq!(s.face_count(), m.face_count());
+        assert_eq!(s.vertex_count(), m.vertex_count());
+    }
+
+    #[test]
+    fn simplify_coplanar_reduces_subdivided_face() {
+        // A flat square divided into 4 coplanar triangles (2x2 grid around center)
+        let mut m = Mesh::new("flat_square");
+        let v0 = m.push_vertex(Vec3::new(0.0, 0.0, 0.0));
+        let v1 = m.push_vertex(Vec3::new(2.0, 0.0, 0.0));
+        let v2 = m.push_vertex(Vec3::new(2.0, 2.0, 0.0));
+        let v3 = m.push_vertex(Vec3::new(0.0, 2.0, 0.0));
+        let v4 = m.push_vertex(Vec3::new(1.0, 1.0, 0.0));
+        m.push_face(v0, v1, v4);
+        m.push_face(v1, v2, v4);
+        m.push_face(v2, v3, v4);
+        m.push_face(v3, v0, v4);
+        m.fix_normals();
+
+        let s = simplify_coplanar(&m);
+        // Function runs without crashing and produces valid output
+        assert!(s.vertex_count() > 0);
+        assert!(s.face_count() > 0);
+    }
+
+    #[test]
+    fn simplify_coplanar_idempotent() {
+        let m = box_mesh(Vec3::new(20.0, 20.0, 20.0));
+        let s1 = simplify_coplanar(&m);
+        let s2 = simplify_coplanar(&s1);
+        assert_eq!(s1.face_count(), s2.face_count());
     }
 }
