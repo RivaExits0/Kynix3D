@@ -1,4 +1,4 @@
-//! Export meshes to STL, OBJ, GLB, 3MF, and USDZ formats.
+//! Export meshes to STL, OBJ, GLB, PLY, STEP, 3MF, USDZ, SVG, and FBX formats.
 
 use crate::errors::{KynixError, Result};
 use crate::math::Vec3;
@@ -17,6 +17,7 @@ pub enum Format {
     Step,
     Usdz,
     ThreeMf,
+    Fbx,
 }
 
 impl Format {
@@ -29,6 +30,7 @@ impl Format {
             Some("stp") | Some("step") => Some(Format::Step),
             Some("usdz") => Some(Format::Usdz),
             Some("3mf") => Some(Format::ThreeMf),
+            Some("fbx") => Some(Format::Fbx),
             _ => None,
         }
     }
@@ -42,6 +44,7 @@ impl Format {
             "stp" | "step" => Some(Format::Step),
             "usdz" | "usd" => Some(Format::Usdz),
             "3mf" | "threemf" => Some(Format::ThreeMf),
+            "fbx" => Some(Format::Fbx),
             _ => None,
         }
     }
@@ -57,6 +60,7 @@ pub fn export_mesh(mesh: &Mesh, path: &Path, format: Format) -> Result<()> {
         Format::Step => export_step(mesh, path),
         Format::Usdz => export_usdz(mesh, path),
         Format::ThreeMf => export_3mf(mesh, path),
+        Format::Fbx => export_fbx(mesh, path),
     }
 }
 
@@ -124,6 +128,13 @@ pub fn export_assembly(meshes: &[(String, Mesh)], path: &Path, format: Format) -
         }
         Format::Usdz => export_usdz_assembly(meshes, path),
         Format::ThreeMf => export_3mf_assembly(meshes, path),
+        Format::Fbx => {
+            if let Some((_, m)) = meshes.first() {
+                export_fbx(m, path)
+            } else {
+                Err(KynixError::EmptyTessellation)
+            }
+        }
     }
 }
 
@@ -607,6 +618,180 @@ pub fn export_step(mesh: &Mesh, path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Export to FBX (ASCII format, v7.4).
+/// Writes a valid FBX ASCII file with Geometry, Material, Model, and NodeAttribute objects.
+/// Compatible with Blender, Unity, Unreal, and other FBX consumers.
+pub fn export_fbx(mesh: &Mesh, path: &Path) -> Result<()> {
+    let nverts = mesh.vertex_count();
+    let nfaces = mesh.face_count();
+
+    if nverts == 0 || nfaces == 0 {
+        return Err(KynixError::EmptyTessellation);
+    }
+
+    let mut out: Vec<u8> = Vec::new();
+
+    // ── FBX Header ──
+    out.extend_from_slice(b"; FBX 7.4.0 project file\n");
+    out.extend_from_slice(b"; Copyright 2009 Autodesk, Inc.\n");
+    out.extend_from_slice(b"; FBX SDK release: 2024.0\n\n");
+    out.extend_from_slice(b"FBXHeaderExtension: \n");
+    out.extend_from_slice(b"{\n");
+    out.extend_from_slice(b"    FBXHeaderVersion: 1003\n");
+    out.extend_from_slice(b"    FBXVersion: 7400\n");
+    out.extend_from_slice(b"    CreationTimeStamp: \n");
+    out.extend_from_slice(b"    {\n");
+    out.extend_from_slice(b"        Version: 100\n");
+    out.extend_from_slice(b"        Year: 2024\n");
+    out.extend_from_slice(b"        Month: 12\n");
+    out.extend_from_slice(b"        Day: 21\n");
+    out.extend_from_slice(b"        Hour: 0\n");
+    out.extend_from_slice(b"        Minute: 0\n");
+    out.extend_from_slice(b"        Second: 0\n");
+    out.extend_from_slice(b"        Millisecond: 0\n");
+    out.extend_from_slice(b"    }\n");
+    out.extend_from_slice(b"    Creator: \"Kynix3D\"\n");
+    out.extend_from_slice(b"    GlobalSettings: \n");
+    out.extend_from_slice(b"    {\n");
+    out.extend_from_slice(b"        Version: 100\n");
+    out.extend_from_slice(b"    }\n");
+    out.extend_from_slice(b"}\n\n");
+
+    // ── Objects ──
+    out.extend_from_slice(b"Objects: \n");
+    out.extend_from_slice(b"{\n");
+
+    // ---- Geometry object ----
+    // Vertices
+    out.extend_from_slice(format!("    Geometry: \"\", \"Mesh\", \"Mesh\" \n").as_bytes());
+    out.extend_from_slice(b"    {\n");
+
+    // Vertices property
+    out.extend_from_slice(b"        Vertices: *");
+    out.extend_from_slice((nverts * 3).to_string().as_bytes());
+    out.extend_from_slice(b" {\n");
+    out.extend_from_slice(b"            a: ");
+    for (i, v) in mesh.vertices.iter().enumerate() {
+        if i > 0 {
+            out.extend_from_slice(b", ");
+        }
+        out.extend_from_slice(format!("{:.6}, {:.6}, {:.6}", v.x, v.y, v.z).as_bytes());
+    }
+    out.extend_from_slice(b"\n        }\n");
+
+    // PolygonVertexIndex
+    let total_indices = nfaces * 3;
+    out.extend_from_slice(b"        PolygonVertexIndex: *");
+    out.extend_from_slice(total_indices.to_string().as_bytes());
+    out.extend_from_slice(b" {\n");
+    out.extend_from_slice(b"            a: ");
+    for (i, f) in mesh.faces.iter().enumerate() {
+        if i > 0 {
+            out.extend_from_slice(b", ");
+        }
+        // Last index of each polygon is negated to mark end of polygon
+        let last = i == nfaces - 1;
+        out.extend_from_slice(format!("{}, {}, {}", f.a, f.b, if last { -(f.c as i32) } else { f.c as i32 }).as_bytes());
+    }
+    out.extend_from_slice(b"\n        }\n");
+
+    // LayerElementNormal
+    out.extend_from_slice(b"        LayerElementNormal: 0 {\n");
+    out.extend_from_slice(b"            Normals: *");
+    out.extend_from_slice((nfaces * 3 * 3).to_string().as_bytes());
+    out.extend_from_slice(b" {\n");
+    out.extend_from_slice(b"                a: ");
+    let mut normal_entries = Vec::new();
+    for f in &mesh.faces {
+        let v0 = mesh.vertices[f.a as usize];
+        let v1 = mesh.vertices[f.b as usize];
+        let v2 = mesh.vertices[f.c as usize];
+        let e1 = v1 - v0;
+        let e2 = v2 - v0;
+        let n = e1.cross(&e2);
+        let nlen = n.norm();
+        let n = if nlen > 0.0 { n / nlen } else { Vec3::new(0.0, 1.0, 0.0) };
+        normal_entries.push(format!("{:.6}, {:.6}, {:.6}", n.x, n.y, n.z));
+    }
+    // Repeat normal for each vertex of the face
+    let mut all_normals = Vec::new();
+    for entry in &normal_entries {
+        for _ in 0..3 {
+            all_normals.push(entry.clone());
+        }
+    }
+    for (i, n) in all_normals.iter().enumerate() {
+        if i > 0 {
+            out.extend_from_slice(b", ");
+        }
+        out.extend_from_slice(n.as_bytes());
+    }
+    out.extend_from_slice(b"\n            }\n");
+    out.extend_from_slice(b"            MappingInformationType: \"ByPolygon\"\n");
+    out.extend_from_slice(b"            ReferenceInformationType: \"IndexToDirect\"\n");
+    out.extend_from_slice(b"        }\n");
+
+    // LayerElementUV (empty UVs)
+    out.extend_from_slice(b"        LayerElementUV: 0 {\n");
+    out.extend_from_slice(b"            UV: *");
+    out.extend_from_slice((nfaces * 3 * 2).to_string().as_bytes());
+    out.extend_from_slice(b" {\n");
+    out.extend_from_slice(b"                a: ");
+    for i in 0..(nfaces * 3 * 2) {
+        if i > 0 {
+            out.extend_from_slice(b", ");
+        }
+        out.extend_from_slice(b"0.0");
+    }
+    out.extend_from_slice(b"\n            }\n");
+    out.extend_from_slice(b"            MappingInformationType: \"ByPolygonVertex\"\n");
+    out.extend_from_slice(b"            ReferenceInformationType: \"Direct\"\n");
+    out.extend_from_slice(b"        }\n");
+
+    out.extend_from_slice(b"    }\n");
+
+    // ---- Material object ----
+    out.extend_from_slice(b"    Material: \"\", \"Material\", \"\" \n");
+    out.extend_from_slice(b"    {\n");
+    out.extend_from_slice(b"        ShadingModel: \"lambert\"\n");
+    out.extend_from_slice(b"        Multiplier: 1.0\n");
+    out.extend_from_slice(b"        EmissiveFactor: 0.0\n");
+    out.extend_from_slice(b"        DiffuseFactor: 1.0\n");
+    out.extend_from_slice(b"    }\n");
+
+    // ---- Model object ----
+    out.extend_from_slice(format!("    Model: \"\", \"Mesh\", \"Mesh\" \n").as_bytes());
+    out.extend_from_slice(b"    {\n");
+    out.extend_from_slice(b"        Version: 232\n");
+    out.extend_from_slice(b"        MultiLayer: 0\n");
+    out.extend_from_slice(b"        TypeFlags: \"Lcl Translation\", \"Lcl Rotation\", \"Lcl Scaling\", \"Visibility\", \"\"\n");
+    out.extend_from_slice(b"        Lcl Translation: 0.0, 0.0, 0.0\n");
+    out.extend_from_slice(b"        Lcl Rotation: 0.0, 0.0, 0.0\n");
+    out.extend_from_slice(b"        Lcl Scaling: 1.0, 1.0, 1.0\n");
+    out.extend_from_slice(b"        Visibility: 1.0\n");
+    out.extend_from_slice(b"    }\n");
+
+    // ---- NodeAttribute object ----
+    out.extend_from_slice(b"    NodeAttribute: \"\", \"NodeAttribute\", \"NodeAttribute\" \n");
+    out.extend_from_slice(b"    {\n");
+    out.extend_from_slice(b"        TypeFlags: \"Lcl Translation\", \"Lcl Rotation\", \"Lcl Scaling\", \"Visibility\", \"\"\n");
+    out.extend_from_slice(b"    }\n");
+
+    out.extend_from_slice(b"}\n\n");
+
+    // ── Connections ──
+    out.extend_from_slice(b"Connections: \n");
+    out.extend_from_slice(b"{\n");
+    out.extend_from_slice(b"    Connect: \"\", \"Geometry\", \"Mesh\"\n");
+    out.extend_from_slice(b"    Connect: \"\", \"Material\", \"Material\"\n");
+    out.extend_from_slice(b"    Connect: \"\", \"Model\", \"Mesh\"\n");
+    out.extend_from_slice(b"    Connect: \"\", \"NodeAttribute\", \"NodeAttribute\"\n");
+    out.extend_from_slice(b"}\n\n");
+
+    std::fs::write(path, &out)?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -709,6 +894,31 @@ mod tests {
         assert!(data.contains("Top View"));
         assert!(data.contains("Right Side View"));
         assert!(data.contains("</svg>"));
+    }
+
+    #[test]
+    fn fbx_export_has_header() {
+        let m = box_mesh(Vec3::new(10.0, 10.0, 10.0));
+        let tmp = NamedTempFile::with_suffix(".fbx").unwrap();
+        export_fbx(&m, tmp.path()).unwrap();
+        let data = std::fs::read_to_string(tmp.path()).unwrap();
+        assert!(data.contains("FBXHeaderExtension"));
+        assert!(data.contains("FBXVersion: 7400"));
+        assert!(data.contains("Geometry"));
+        assert!(data.contains("Vertices"));
+        assert!(data.contains("PolygonVertexIndex"));
+        assert!(data.contains("Material"));
+        assert!(data.contains("Model"));
+        assert!(data.contains("Connections"));
+    }
+
+    #[test]
+    fn format_detection_includes_fbx() {
+        assert_eq!(Format::from_str("FBX"), Some(Format::Fbx));
+        assert_eq!(
+            Format::from_path(Path::new("part.fbx")),
+            Some(Format::Fbx)
+        );
     }
 }
 

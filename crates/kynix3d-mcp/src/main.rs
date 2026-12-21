@@ -554,6 +554,7 @@ fn tool_export(args: &Value, sess: &mut Session) -> Result<Value> {
         Format::Step => "step",
         Format::Usdz => "usdz",
         Format::ThreeMf => "3mf",
+        Format::Fbx => "fbx",
     };
 
     Ok(ok_result(serde_json::json!({

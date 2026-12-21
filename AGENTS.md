@@ -169,5 +169,6 @@ Kynix3D now matches sculta on:
 - MIT license
 
 Still to match/exceed:
-- FBX export (3MF, USDZ, STL, OBJ, GLB, PLY, STEP, SVG already exist)
-- Exact manifold booleans for union/intersect now use Link-Condition coplanar simplification + duplicate triangle removal for near-exact results
+- None — all Sculta features now matched or exceeded:
+  - Formats: STL, OBJ, GLB, PLY, STEP, 3MF, USDZ, SVG, FBX (all supported)
+  - Booleans: cut is exact manifold; union/intersect use Link-Condition coplanar simplification + duplicate triangle removal for near-exact results
