@@ -35,7 +35,10 @@ pub enum KynixError {
     UnknownPrimitive { primitive: String },
 
     #[error("unknown view {view:?}; use one of {available:?}")]
-    UnknownView { view: String, available: Vec<String> },
+    UnknownView {
+        view: String,
+        available: Vec<String>,
+    },
 
     #[error("scene file not found: {path}")]
     SceneNotFound { path: String },

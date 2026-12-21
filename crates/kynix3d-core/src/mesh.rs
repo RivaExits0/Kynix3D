@@ -4,8 +4,8 @@
 //! This is the core data structure that all primitives, booleans and
 //! rendering operate on.
 
-use crate::math::{Axis, Mat4, Vec3};
 use crate::errors::{KynixError, Result};
+use crate::math::{Axis, Mat4, Vec3};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -249,7 +249,8 @@ impl Mesh {
             f.c = index_map[f.c as usize];
         }
         // Remove degenerate faces (two or more indices equal)
-        self.faces.retain(|f| f.a != f.b && f.b != f.c && f.a != f.c);
+        self.faces
+            .retain(|f| f.a != f.b && f.b != f.c && f.a != f.c);
         self.normals = None;
     }
 
@@ -282,26 +283,31 @@ impl Mesh {
 
     /// Non-degenerate face mask (faces with non-zero area).
     pub fn nondegenerate_faces(&self) -> Vec<bool> {
-        self.faces.iter().map(|f| {
-            let v0 = self.vertices[f.a as usize];
-            let v1 = self.vertices[f.b as usize];
-            let v2 = self.vertices[f.c as usize];
-            let e1 = v1 - v0;
-            let e2 = v2 - v0;
-            e1.cross(&e2).norm() > 1e-12
-        }).collect()
+        self.faces
+            .iter()
+            .map(|f| {
+                let v0 = self.vertices[f.a as usize];
+                let v1 = self.vertices[f.b as usize];
+                let v2 = self.vertices[f.c as usize];
+                let e1 = v1 - v0;
+                let e2 = v2 - v0;
+                e1.cross(&e2).norm() > 1e-12
+            })
+            .collect()
     }
 
     /// Triangle centers (centroids).
     pub fn triangle_centers(&self) -> Vec<Vec3> {
-        self.faces.iter().map(|f| {
-            let v0 = self.vertices[f.a as usize];
-            let v1 = self.vertices[f.b as usize];
-            let v2 = self.vertices[f.c as usize];
-            (v0 + v1 + v2) / 3.0
-        }).collect()
+        self.faces
+            .iter()
+            .map(|f| {
+                let v0 = self.vertices[f.a as usize];
+                let v1 = self.vertices[f.b as usize];
+                let v2 = self.vertices[f.c as usize];
+                (v0 + v1 + v2) / 3.0
+            })
+            .collect()
     }
-
 }
 
 /// Build a box (cube) mesh centered at origin with given size.
@@ -314,13 +320,13 @@ pub fn box_mesh(size: Vec3) -> Mesh {
     // 8 corners
     let v = [
         Vec3::new(-hl, -hw, -hh), // 0
-        Vec3::new( hl, -hw, -hh), // 1
-        Vec3::new( hl,  hw, -hh), // 2
-        Vec3::new(-hl,  hw, -hh), // 3
-        Vec3::new(-hl, -hw,  hh), // 4
-        Vec3::new( hl, -hw,  hh), // 5
-        Vec3::new( hl,  hw,  hh), // 6
-        Vec3::new(-hl,  hw,  hh), // 7
+        Vec3::new(hl, -hw, -hh),  // 1
+        Vec3::new(hl, hw, -hh),   // 2
+        Vec3::new(-hl, hw, -hh),  // 3
+        Vec3::new(-hl, -hw, hh),  // 4
+        Vec3::new(hl, -hw, hh),   // 5
+        Vec3::new(hl, hw, hh),    // 6
+        Vec3::new(-hl, hw, hh),   // 7
     ];
 
     let mut mesh = Mesh::new("box");
@@ -444,8 +450,8 @@ pub fn sphere_mesh(radius: f64, subdivisions: u32) -> Mesh {
         let mut new_faces = Vec::new();
         let mut edge_mid: HashMap<(u32, u32), u32> = HashMap::new();
 
-            let faces_copy = mesh.faces.clone();
-            for f in &faces_copy {
+        let faces_copy = mesh.faces.clone();
+        for f in &faces_copy {
             let verts_idx = [f.a, f.b, f.c];
             let mut mids = [0u32; 3];
             for edge_i in 0..3 {
@@ -539,8 +545,12 @@ pub fn cone_mesh(r_bottom: f64, r_top: f64, height: f64, segments: usize) -> Mes
 }
 
 /// Build a torus (ring in XY plane, axis +Z).
-pub fn torus_mesh(major_radius: f64, minor_radius: f64,
-                  major_segments: usize, minor_segments: usize) -> Mesh {
+pub fn torus_mesh(
+    major_radius: f64,
+    minor_radius: f64,
+    major_segments: usize,
+    minor_segments: usize,
+) -> Mesh {
     assert!(major_segments >= 3);
     assert!(minor_segments >= 3);
 
@@ -607,8 +617,8 @@ pub fn extrude_polygon_mesh(points: &[(f64, f64)], height: f64) -> Result<Mesh> 
     }
 
     // Bottom cap (normal -Z): fan toward centroid
-    let cx: f64 = points.iter().map(|(x,_)| *x).sum::<f64>() / n as f64;
-    let cy: f64 = points.iter().map(|(_,y)| *y).sum::<f64>() / n as f64;
+    let cx: f64 = points.iter().map(|(x, _)| *x).sum::<f64>() / n as f64;
+    let cy: f64 = points.iter().map(|(_, y)| *y).sum::<f64>() / n as f64;
     let bottom_center = mesh.push_vertex(Vec3::new(cx, cy, 0.0));
     for i in 0..n {
         let j = (i + 1) % n;
@@ -637,12 +647,12 @@ pub fn wedge_mesh(length: f64, width: f64, height: f64) -> Mesh {
     // 6 vertices of a triangular prism
     // Bottom triangle (z = -hz)
     let v0 = Vec3::new(-hl, -hw, -hz); // 0
-    let v1 = Vec3::new( hl, -hw, -hz); // 1
-    let v2 = Vec3::new(-hl,  hw, -hz); // 2
-    // Top triangle (z = +hz)
-    let v3 = Vec3::new(-hl, -hw,  hz); // 3
-    let v4 = Vec3::new( hl, -hw,  hz); // 4
-    let v5 = Vec3::new(-hl,  hw,  hz); // 5
+    let v1 = Vec3::new(hl, -hw, -hz); // 1
+    let v2 = Vec3::new(-hl, hw, -hz); // 2
+                                      // Top triangle (z = +hz)
+    let v3 = Vec3::new(-hl, -hw, hz); // 3
+    let v4 = Vec3::new(hl, -hw, hz); // 4
+    let v5 = Vec3::new(-hl, hw, hz); // 5
 
     let mut mesh = Mesh::new("wedge");
     let vi = |i: usize| i as u32;
@@ -670,8 +680,7 @@ pub fn wedge_mesh(length: f64, width: f64, height: f64) -> Mesh {
 }
 
 /// Build a pipe (hollow cylinder shell) along +Z.
-pub fn pipe_mesh(outer_radius: f64, inner_radius: f64, height: f64,
-                 segments: usize) -> Mesh {
+pub fn pipe_mesh(outer_radius: f64, inner_radius: f64, height: f64, segments: usize) -> Mesh {
     // Outer cylinder minus inner cylinder (inner is overshot by 2mm on height
     // to ensure clean boolean-like cut without coplanar faces).
     let outer = cylinder_mesh(outer_radius, height, segments);
@@ -747,7 +756,9 @@ pub fn revolve_mesh(profile: &[(f64, f64)], angle_deg: f64, sections: usize) -> 
 
     let full = angle_deg >= 360.0;
     let rings = if full { sections } else { sections + 1 };
-    let thetas: Vec<f64> = (0..sections).map(|i| 2.0 * std::f64::consts::PI * i as f64 / sections as f64).collect();
+    let thetas: Vec<f64> = (0..sections)
+        .map(|i| 2.0 * std::f64::consts::PI * i as f64 / sections as f64)
+        .collect();
 
     let mut mesh = Mesh::new("revolve");
     let n = profile.len();

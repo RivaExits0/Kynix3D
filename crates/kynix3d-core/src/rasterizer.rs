@@ -1,9 +1,9 @@
 //! CPU z-buffer rasterizer for headless preview rendering.
 //! Pure Rust, no GPU. Produces an RGBA8 image buffer.
 
+use crate::errors::{KynixError, Result};
 pub use crate::math::{Camera, Mat4, Vec3};
 use crate::mesh::Mesh;
-use crate::errors::{KynixError, Result};
 
 /// One light source.
 #[derive(Debug, Clone, Copy)]
@@ -16,8 +16,16 @@ pub struct Light {
 
 /// Default lighting: key + fill + ambient.
 pub const DEFAULT_LIGHTS: [Light; 2] = [
-    Light { direction: Vec3::new(-0.45, 0.65, 0.75), intensity: 0.75, color: Vec3::new(1.0, 1.0, 1.0) },
-    Light { direction: Vec3::new(0.65, -0.15, 0.55), intensity: 0.30, color: Vec3::new(1.0, 1.0, 1.0) },
+    Light {
+        direction: Vec3::new(-0.45, 0.65, 0.75),
+        intensity: 0.75,
+        color: Vec3::new(1.0, 1.0, 1.0),
+    },
+    Light {
+        direction: Vec3::new(0.65, -0.15, 0.55),
+        intensity: 0.30,
+        color: Vec3::new(1.0, 1.0, 1.0),
+    },
 ];
 
 pub const AMBIENT: f64 = 0.25;
@@ -68,15 +76,22 @@ pub fn render_scene(
     let rh = height * ss;
 
     // Scene bounds — used to frame the camera on the model
-    let all_verts: Vec<Vec3> = meshes.iter().flat_map(|m| m.vertices.iter().copied()).collect();
+    let all_verts: Vec<Vec3> = meshes
+        .iter()
+        .flat_map(|m| m.vertices.iter().copied())
+        .collect();
     if all_verts.is_empty() {
         return Err(KynixError::EmptyTessellation);
     }
     let mut lo = all_verts[0];
     let mut hi = all_verts[0];
     for v in &all_verts {
-        lo.x = lo.x.min(v.x); lo.y = lo.y.min(v.y); lo.z = lo.z.min(v.z);
-        hi.x = hi.x.max(v.x); hi.y = hi.y.max(v.y); hi.z = hi.z.max(v.z);
+        lo.x = lo.x.min(v.x);
+        lo.y = lo.y.min(v.y);
+        lo.z = lo.z.min(v.z);
+        hi.x = hi.x.max(v.x);
+        hi.y = hi.y.max(v.y);
+        hi.z = hi.z.max(v.z);
     }
     let center = (lo + hi) * 0.5;
     let extent = (hi.x - lo.x).max(hi.y - lo.y).max(hi.z - lo.z).max(1.0);
@@ -99,22 +114,35 @@ pub fn render_scene(
     // Per-mesh projected vertices (cache)
     let mut mesh_screens: Vec<(Vec<Vec3>, Vec<f64>)> = Vec::with_capacity(meshes.len());
     for m in meshes {
-        let proj: Vec<Vec3> = m.vertices.iter().map(|v| {
-            let p = Vec3::new(v.x, v.y, v.z);
-            let tp = mvp.transform_point(p);
-            // screen space
-            let x = (tp.x + 1.0) * 0.5 * (rw as f64 - 1.0);
-            let y = (1.0 - (tp.y + 1.0) * 0.5) * (rh as f64 - 1.0);
-            let z = tp.z;
-            Vec3::new(x, y, z)
-        }).collect();
+        let proj: Vec<Vec3> = m
+            .vertices
+            .iter()
+            .map(|v| {
+                let p = Vec3::new(v.x, v.y, v.z);
+                let tp = mvp.transform_point(p);
+                // screen space
+                let x = (tp.x + 1.0) * 0.5 * (rw as f64 - 1.0);
+                let y = (1.0 - (tp.y + 1.0) * 0.5) * (rh as f64 - 1.0);
+                let z = tp.z;
+                Vec3::new(x, y, z)
+            })
+            .collect();
         let depths: Vec<f64> = proj.iter().map(|p| p.z).collect();
         mesh_screens.push((proj, depths));
     }
 
     // Ground grid
     if show_ground {
-        draw_ground(&mut image, &mut zbuffer, center, extent, &view, &mvp, rw, rh);
+        draw_ground(
+            &mut image,
+            &mut zbuffer,
+            center,
+            extent,
+            &view,
+            &mvp,
+            rw,
+            rh,
+        );
     }
 
     // Rasterize each mesh
@@ -142,14 +170,18 @@ pub fn render_scene(
         }
         if !front.iter().any(|&f| f) {
             // Inverted winding: draw all faces
-            for f in &mut front { *f = true; }
+            for f in &mut front {
+                *f = true;
+            }
         }
 
         // Vertex normals (average face normals)
         let mut vertex_norms: Vec<Vec3> = vec![Vec3::ZERO; m.vertices.len()];
         let mut vcount: Vec<u32> = vec![0; m.vertices.len()];
         for (fi, f) in m.faces.iter().enumerate() {
-            if !front[fi] { continue; }
+            if !front[fi] {
+                continue;
+            }
             let n = face_norms[fi];
             for &idx in &[f.a, f.b, f.c] {
                 vertex_norms[idx as usize] = vertex_norms[idx as usize] + n;
@@ -166,22 +198,39 @@ pub fn render_scene(
         let edge_flags = compute_edge_mask(m, &face_norms);
 
         // Shade vertices
-        let shaded: Vec<Vec3> = vertex_norms.iter().map(|n| {
-            shade_vertex(n, &DEFAULT_LIGHTS, AMBIENT, &view_dir_cam)
-        }).collect();
+        let shaded: Vec<Vec3> = vertex_norms
+            .iter()
+            .map(|n| shade_vertex(n, &DEFAULT_LIGHTS, AMBIENT, &view_dir_cam))
+            .collect();
 
         // Rasterize triangles
         let face_colors = [color; 1];
         rasterize_triangles(
-            &mut image, &mut zbuffer, screen, depths,
-            &m.faces, &face_norms, &shaded, &edge_flags,
-            color, wireframe,
+            &mut image,
+            &mut zbuffer,
+            screen,
+            depths,
+            &m.faces,
+            &face_norms,
+            &shaded,
+            &edge_flags,
+            color,
+            wireframe,
         );
     }
 
     // Axes
     if show_axes {
-        draw_axes(&mut image, &mut zbuffer, center, extent, &view, &mvp, rw, rh);
+        draw_axes(
+            &mut image,
+            &mut zbuffer,
+            center,
+            extent,
+            &view,
+            &mvp,
+            rw,
+            rh,
+        );
     }
 
     // Downsample for anti-aliasing
@@ -250,15 +299,23 @@ fn rasterize_triangles(
         ];
 
         // Degenerate check
-        if tri[0].x == tri[1].x && tri[1].x == tri[2].x
-            && tri[0].y == tri[1].y && tri[1].y == tri[2].y {
+        if tri[0].x == tri[1].x
+            && tri[1].x == tri[2].x
+            && tri[0].y == tri[1].y
+            && tri[1].y == tri[2].y
+        {
             continue;
         }
 
         let min_x = tri[0].x.min(tri[1].x).min(tri[2].x).floor().max(0.0) as u32;
         let max_x = tri[0].x.max(tri[1].x).max(tri[2].x).ceil().min(width - 1.0) as u32;
         let min_y = tri[0].y.min(tri[1].y).min(tri[2].y).floor().max(0.0) as u32;
-        let max_y = tri[0].y.max(tri[1].y).max(tri[2].y).ceil().min(height - 1.0) as u32;
+        let max_y = tri[0]
+            .y
+            .max(tri[1].y)
+            .max(tri[2].y)
+            .ceil()
+            .min(height - 1.0) as u32;
         if min_x > max_x || min_y > max_y {
             continue;
         }
@@ -284,12 +341,19 @@ fn rasterize_triangles(
                 let w = 1.0 - u - v;
 
                 let eps = 1e-4;
-                if u < -eps || v < -eps || w < -eps || u > 1.0 + eps || v > 1.0 + eps || w > 1.0 + eps {
+                if u < -eps
+                    || v < -eps
+                    || w < -eps
+                    || u > 1.0 + eps
+                    || v > 1.0 + eps
+                    || w > 1.0 + eps
+                {
                     continue;
                 }
 
                 // Interpolate depth (w: v0, u: v1, v: v2)
-                let z = w * depths[f.a as usize] + u * depths[f.b as usize] + v * depths[f.c as usize];
+                let z =
+                    w * depths[f.a as usize] + u * depths[f.b as usize] + v * depths[f.c as usize];
                 let idx = (y * image.width + x) as usize;
                 if z >= zbuffer[idx] - 1e-6 {
                     continue;
@@ -327,7 +391,8 @@ fn rasterize_triangles(
 
 fn compute_edge_mask(mesh: &RenderMesh, face_normals: &[Vec3]) -> Vec<Vec<bool>> {
     let mut edge_flags: Vec<Vec<bool>> = vec![vec![false; 3]; mesh.faces.len()];
-    let mut edges: std::collections::HashMap<(u32, u32), Vec<(usize, usize)>> = std::collections::HashMap::new();
+    let mut edges: std::collections::HashMap<(u32, u32), Vec<(usize, usize)>> =
+        std::collections::HashMap::new();
 
     for (fi, f) in mesh.faces.iter().enumerate() {
         let pairs = [(f.a, f.b), (f.b, f.c), (f.c, f.a)];
@@ -359,10 +424,14 @@ fn compute_edge_mask(mesh: &RenderMesh, face_normals: &[Vec3]) -> Vec<Vec<bool>>
 }
 
 fn draw_ground(
-    image: &mut RasterImage, zbuffer: &mut Vec<f64>,
-    center: Vec3, extent: f64,
-    view: &Mat4, mvp: &Mat4,
-    rw: u32, rh: u32,
+    image: &mut RasterImage,
+    zbuffer: &mut Vec<f64>,
+    center: Vec3,
+    extent: f64,
+    view: &Mat4,
+    mvp: &Mat4,
+    rw: u32,
+    rh: u32,
 ) {
     let z_ground = center.z - extent * 0.5;
     let step = extent / 10.0;
@@ -388,17 +457,33 @@ fn draw_ground(
 }
 
 fn draw_axes(
-    image: &mut RasterImage, zbuffer: &mut Vec<f64>,
-    center: Vec3, extent: f64,
-    view: &Mat4, mvp: &Mat4,
-    rw: u32, rh: u32,
+    image: &mut RasterImage,
+    zbuffer: &mut Vec<f64>,
+    center: Vec3,
+    extent: f64,
+    view: &Mat4,
+    mvp: &Mat4,
+    rw: u32,
+    rh: u32,
 ) {
     let axis_len = extent * 0.15;
     let origin = center + Vec3::new(0.0, 0.0, extent * 0.4);
     let colors = [
-        ("x", Vec3::new(255.0, 0.0, 0.0), Vec3::new(axis_len, 0.0, 0.0)),
-        ("y", Vec3::new(0.0, 255.0, 0.0), Vec3::new(0.0, axis_len, 0.0)),
-        ("z", Vec3::new(0.0, 0.0, 255.0), Vec3::new(0.0, 0.0, axis_len)),
+        (
+            "x",
+            Vec3::new(255.0, 0.0, 0.0),
+            Vec3::new(axis_len, 0.0, 0.0),
+        ),
+        (
+            "y",
+            Vec3::new(0.0, 255.0, 0.0),
+            Vec3::new(0.0, axis_len, 0.0),
+        ),
+        (
+            "z",
+            Vec3::new(0.0, 0.0, 255.0),
+            Vec3::new(0.0, 0.0, axis_len),
+        ),
     ];
 
     for (_, color, dvec) in colors {
@@ -409,11 +494,16 @@ fn draw_axes(
 }
 
 fn draw_line_world(
-    image: &mut RasterImage, zbuffer: &mut Vec<f64>,
-    p0: Vec3, p1: Vec3,
-    view: &Mat4, mvp: &Mat4,
-    color: Vec3, width: i32,
-    rw: u32, rh: u32,
+    image: &mut RasterImage,
+    zbuffer: &mut Vec<f64>,
+    p0: Vec3,
+    p1: Vec3,
+    view: &Mat4,
+    mvp: &Mat4,
+    color: Vec3,
+    width: i32,
+    rw: u32,
+    rh: u32,
 ) {
     let tp0 = mvp.transform_point(p0);
     let tp1 = mvp.transform_point(p1);
@@ -456,29 +546,39 @@ fn draw_line_world(
                         let ny = y + dy2;
                         if nx >= 0 && nx < rw as i32 && ny >= 0 && ny < rh as i32 {
                             let _nidx = (ny as u32 * rw + nx as u32) as usize;
-                            image.set_pixel(nx as u32, ny as u32,
-                                color.x as u8, color.y as u8, color.z as u8, 255);
+                            image.set_pixel(
+                                nx as u32,
+                                ny as u32,
+                                color.x as u8,
+                                color.y as u8,
+                                color.z as u8,
+                                255,
+                            );
                         }
                     }
                 }
             }
         }
         let e2 = 2 * err;
-        if e2 > -dy { err -= dy; x += sx; }
-        if e2 < dx { err += dx; y += sy; }
+        if e2 > -dy {
+            err -= dy;
+            x += sx;
+        }
+        if e2 < dx {
+            err += dx;
+            y += sy;
+        }
     }
 }
 
-fn downsample(
-    image: &mut RasterImage,
-    rw: u32, rh: u32,
-    width: u32, height: u32,
-    ss: u32,
-) {
+fn downsample(image: &mut RasterImage, rw: u32, rh: u32, width: u32, height: u32, ss: u32) {
     let mut out = RasterImage::new(width, height);
     for y in 0..height {
         for x in 0..width {
-            let mut r = 0u32; let mut g = 0u32; let mut b = 0u32; let mut a = 0u32;
+            let mut r = 0u32;
+            let mut g = 0u32;
+            let mut b = 0u32;
+            let mut a = 0u32;
             let mut count = 0u32;
             for sy in 0..ss {
                 for sx in 0..ss {
@@ -534,11 +634,7 @@ pub fn apply_ssao(
         let phi = (i as f64 / samples as f64) * std::f64::consts::PI;
         let z = 1.0 - 2.0 * (i as f64 + 0.5) / samples as f64;
         let r = (1.0 - z * z).max(0.0).sqrt();
-        samples_vec.push(Vec3::new(
-            r * theta.cos(),
-            r * theta.sin(),
-            z,
-        ));
+        samples_vec.push(Vec3::new(r * theta.cos(), r * theta.sin(), z));
     }
 
     for y in 0..height {
@@ -560,8 +656,10 @@ pub fn apply_ssao(
             // Compute normal from z-buffer gradients
             let mut normal = Vec3::new(0.0, 0.0, 1.0);
             if x > 0 && x < rw - 1 && y > 0 && y < rh - 1 {
-                let dz_dx = zbuffer[((y * rw + (x + 1)) as usize)] - zbuffer[((y * rw + (x - 1)) as usize)];
-                let dz_dy = zbuffer[(((y + 1) * rw + x) as usize)] - zbuffer[(((y - 1) * rw + x) as usize)];
+                let dz_dx =
+                    zbuffer[((y * rw + (x + 1)) as usize)] - zbuffer[((y * rw + (x - 1)) as usize)];
+                let dz_dy =
+                    zbuffer[(((y + 1) * rw + x) as usize)] - zbuffer[(((y - 1) * rw + x) as usize)];
                 normal = Vec3::new(-dz_dx, -dz_dy, 1.0).normalized();
             }
 
@@ -575,7 +673,8 @@ pub fn apply_ssao(
                     sample_dir.x * normal.x - sample_dir.y * normal.y + sample_dir.z * normal.z,
                     sample_dir.x * normal.y + sample_dir.y * normal.x,
                     sample_dir.z,
-                ).normalized();
+                )
+                .normalized();
 
                 let sample_pos = world_pos + offset * radius;
 
@@ -698,15 +797,22 @@ pub fn contact_sheet(
     let mut canvas = RasterImage::new(width, height);
 
     // Compute scene bounds once
-    let all_verts: Vec<Vec3> = meshes.iter().flat_map(|m| m.vertices.iter().copied()).collect();
+    let all_verts: Vec<Vec3> = meshes
+        .iter()
+        .flat_map(|m| m.vertices.iter().copied())
+        .collect();
     if all_verts.is_empty() {
         return Err(KynixError::EmptyTessellation);
     }
     let mut lo = all_verts[0];
     let mut hi = all_verts[0];
     for v in &all_verts {
-        lo.x = lo.x.min(v.x); lo.y = lo.y.min(v.y); lo.z = lo.z.min(v.z);
-        hi.x = hi.x.max(v.x); hi.y = hi.y.max(v.y); hi.z = hi.z.max(v.z);
+        lo.x = lo.x.min(v.x);
+        lo.y = lo.y.min(v.y);
+        lo.z = lo.z.min(v.z);
+        hi.x = hi.x.max(v.x);
+        hi.y = hi.y.max(v.y);
+        hi.z = hi.z.max(v.z);
     }
     let center = (lo + hi) * 0.5;
     let extent = (hi.x - lo.x).max(hi.y - lo.y).max(hi.z - lo.z).max(1.0);
@@ -721,11 +827,7 @@ pub fn contact_sheet(
         // Camera position for this view
         let el = elev.to_radians();
         let az = azim.to_radians();
-        let cam_dir = Vec3::new(
-            el.cos() * az.cos(),
-            el.cos() * az.sin(),
-            el.sin(),
-        );
+        let cam_dir = Vec3::new(el.cos() * az.cos(), el.cos() * az.sin(), el.sin());
         let cam_pos = center - cam_dir * extent * 2.5;
         let cam_target = center;
         let cam_up = if elev.abs() > 80.0 {
@@ -747,19 +849,32 @@ pub fn contact_sheet(
 
         // Ground
         if show_ground {
-            draw_ground_ssao(&mut image, &mut zbuffer, center, extent, &view, &mvp, pw, ph);
+            draw_ground_ssao(
+                &mut image,
+                &mut zbuffer,
+                center,
+                extent,
+                &view,
+                &mvp,
+                pw,
+                ph,
+            );
         }
 
         // Render meshes
         for m in meshes {
             let color = m.color;
             // Project vertices
-            let proj: Vec<Vec3> = m.vertices.iter().map(|v| {
-                let tp = mvp.transform_point(*v);
-                let sx = (tp.x + 1.0) * 0.5 * (pw as f64 - 1.0);
-                let sy = (1.0 - (tp.y + 1.0) * 0.5) * (ph as f64 - 1.0);
-                Vec3::new(sx, sy, tp.z)
-            }).collect();
+            let proj: Vec<Vec3> = m
+                .vertices
+                .iter()
+                .map(|v| {
+                    let tp = mvp.transform_point(*v);
+                    let sx = (tp.x + 1.0) * 0.5 * (pw as f64 - 1.0);
+                    let sy = (1.0 - (tp.y + 1.0) * 0.5) * (ph as f64 - 1.0);
+                    Vec3::new(sx, sy, tp.z)
+                })
+                .collect();
             let depths: Vec<f64> = proj.iter().map(|p| p.z).collect();
 
             // Face normals
@@ -779,14 +894,18 @@ pub fn contact_sheet(
                 front.push(n.dot(&view_dir_cam) > 0.0);
             }
             if !front.iter().any(|&f| f) {
-                for f in &mut front { *f = true; }
+                for f in &mut front {
+                    *f = true;
+                }
             }
 
             // Vertex normals
             let mut vertex_norms: Vec<Vec3> = vec![Vec3::ZERO; m.vertices.len()];
             let mut vcount: Vec<u32> = vec![0; m.vertices.len()];
             for (fi, f) in m.faces.iter().enumerate() {
-                if !front[fi] { continue; }
+                if !front[fi] {
+                    continue;
+                }
                 let n = face_norms[fi];
                 for &idx in &[f.a, f.b, f.c] {
                     vertex_norms[idx as usize] = vertex_norms[idx as usize] + n;
@@ -800,14 +919,21 @@ pub fn contact_sheet(
             }
 
             // Shade vertices
-            let shaded: Vec<Vec3> = vertex_norms.iter().map(|n| {
-                shade_vertex(n, &DEFAULT_LIGHTS, AMBIENT, &view_dir_cam)
-            }).collect();
+            let shaded: Vec<Vec3> = vertex_norms
+                .iter()
+                .map(|n| shade_vertex(n, &DEFAULT_LIGHTS, AMBIENT, &view_dir_cam))
+                .collect();
 
             // Rasterize triangles
             rasterize_triangles_contact(
-                &mut image, &mut zbuffer, &proj, &depths, &m.faces,
-                &face_norms, &shaded, color,
+                &mut image,
+                &mut zbuffer,
+                &proj,
+                &depths,
+                &m.faces,
+                &face_norms,
+                &shaded,
+                color,
             );
         }
 
@@ -841,39 +967,204 @@ pub fn contact_sheet(
 fn draw_text_label(image: &mut RasterImage, text: &str, width: u32, height: u32) {
     // Simple 5x7 bitmap font for uppercase letters and digits
     let font: &[(char, &[u8])] = &[
-        ('A', &[0b01110,0b10001,0b10001,0b11111,0b10001,0b10001,0b10001]),
-        ('B', &[0b11110,0b10001,0b11110,0b10001,0b10001,0b10001,0b11110]),
-        ('C', &[0b01111,0b10000,0b10000,0b10000,0b10000,0b10000,0b01111]),
-        ('D', &[0b11110,0b10001,0b10001,0b10001,0b10001,0b10001,0b11110]),
-        ('E', &[0b11111,0b10000,0b11110,0b10000,0b10000,0b10000,0b11111]),
-        ('F', &[0b11111,0b10000,0b11110,0b10000,0b10000,0b10000,0b10000]),
-        ('G', &[0b01111,0b10000,0b10000,0b10011,0b10001,0b10001,0b01111]),
-        ('H', &[0b10001,0b10001,0b10001,0b11111,0b10001,0b10001,0b10001]),
-        ('I', &[0b11111,0b00100,0b00100,0b00100,0b00100,0b00100,0b11111]),
-        ('L', &[0b10000,0b10000,0b10000,0b10000,0b10000,0b10000,0b11111]),
-        ('M', &[0b10001,0b11011,0b10101,0b10001,0b10001,0b10001,0b10001]),
-        ('N', &[0b10001,0b11001,0b10101,0b10011,0b10001,0b10001,0b10001]),
-        ('O', &[0b01110,0b10001,0b10001,0b10001,0b10001,0b10001,0b01110]),
-        ('P', &[0b11110,0b10001,0b11110,0b10000,0b10000,0b10000,0b10000]),
-        ('R', &[0b11110,0b10001,0b11110,0b10010,0b10001,0b10001,0b10001]),
-        ('S', &[0b01111,0b10000,0b01110,0b00001,0b00001,0b10001,0b01110]),
-        ('T', &[0b11111,0b00100,0b00100,0b00100,0b00100,0b00100,0b00100]),
-        ('U', &[0b10001,0b10001,0b10001,0b10001,0b10001,0b10001,0b01110]),
-        ('V', &[0b10001,0b10001,0b10001,0b10001,0b10001,0b01010,0b00100]),
-        ('W', &[0b10001,0b10001,0b10001,0b10101,0b10101,0b11011,0b10001]),
-        ('X', &[0b10001,0b10001,0b01010,0b00100,0b01010,0b10001,0b10001]),
-        ('Y', &[0b10001,0b10001,0b01010,0b00100,0b00100,0b00100,0b00100]),
-        ('Z', &[0b11111,0b00001,0b00010,0b00100,0b01000,0b10000,0b11111]),
-        ('0', &[0b01110,0b10001,0b10011,0b10101,0b11001,0b10001,0b01110]),
-        ('1', &[0b00100,0b01100,0b00100,0b00100,0b00100,0b00100,0b01110]),
-        ('2', &[0b01110,0b10001,0b00001,0b00110,0b01000,0b10000,0b11111]),
-        ('3', &[0b11110,0b00001,0b00110,0b00001,0b00001,0b10001,0b01110]),
-        ('4', &[0b00011,0b00101,0b01001,0b10001,0b11111,0b00001,0b00001]),
-        ('5', &[0b11111,0b10000,0b11110,0b00001,0b00001,0b10001,0b01110]),
-        ('6', &[0b01110,0b10000,0b11110,0b10001,0b10001,0b10001,0b01110]),
-        ('7', &[0b11111,0b00001,0b00010,0b00100,0b01000,0b10000,0b10000]),
-        ('8', &[0b01110,0b10001,0b01110,0b10001,0b10001,0b10001,0b01110]),
-        ('9', &[0b01110,0b10001,0b10001,0b01111,0b00001,0b10001,0b01110]),
+        (
+            'A',
+            &[
+                0b01110, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
+            ],
+        ),
+        (
+            'B',
+            &[
+                0b11110, 0b10001, 0b11110, 0b10001, 0b10001, 0b10001, 0b11110,
+            ],
+        ),
+        (
+            'C',
+            &[
+                0b01111, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b01111,
+            ],
+        ),
+        (
+            'D',
+            &[
+                0b11110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b11110,
+            ],
+        ),
+        (
+            'E',
+            &[
+                0b11111, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000, 0b11111,
+            ],
+        ),
+        (
+            'F',
+            &[
+                0b11111, 0b10000, 0b11110, 0b10000, 0b10000, 0b10000, 0b10000,
+            ],
+        ),
+        (
+            'G',
+            &[
+                0b01111, 0b10000, 0b10000, 0b10011, 0b10001, 0b10001, 0b01111,
+            ],
+        ),
+        (
+            'H',
+            &[
+                0b10001, 0b10001, 0b10001, 0b11111, 0b10001, 0b10001, 0b10001,
+            ],
+        ),
+        (
+            'I',
+            &[
+                0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b11111,
+            ],
+        ),
+        (
+            'L',
+            &[
+                0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b10000, 0b11111,
+            ],
+        ),
+        (
+            'M',
+            &[
+                0b10001, 0b11011, 0b10101, 0b10001, 0b10001, 0b10001, 0b10001,
+            ],
+        ),
+        (
+            'N',
+            &[
+                0b10001, 0b11001, 0b10101, 0b10011, 0b10001, 0b10001, 0b10001,
+            ],
+        ),
+        (
+            'O',
+            &[
+                0b01110, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
+            ],
+        ),
+        (
+            'P',
+            &[
+                0b11110, 0b10001, 0b11110, 0b10000, 0b10000, 0b10000, 0b10000,
+            ],
+        ),
+        (
+            'R',
+            &[
+                0b11110, 0b10001, 0b11110, 0b10010, 0b10001, 0b10001, 0b10001,
+            ],
+        ),
+        (
+            'S',
+            &[
+                0b01111, 0b10000, 0b01110, 0b00001, 0b00001, 0b10001, 0b01110,
+            ],
+        ),
+        (
+            'T',
+            &[
+                0b11111, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100, 0b00100,
+            ],
+        ),
+        (
+            'U',
+            &[
+                0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01110,
+            ],
+        ),
+        (
+            'V',
+            &[
+                0b10001, 0b10001, 0b10001, 0b10001, 0b10001, 0b01010, 0b00100,
+            ],
+        ),
+        (
+            'W',
+            &[
+                0b10001, 0b10001, 0b10001, 0b10101, 0b10101, 0b11011, 0b10001,
+            ],
+        ),
+        (
+            'X',
+            &[
+                0b10001, 0b10001, 0b01010, 0b00100, 0b01010, 0b10001, 0b10001,
+            ],
+        ),
+        (
+            'Y',
+            &[
+                0b10001, 0b10001, 0b01010, 0b00100, 0b00100, 0b00100, 0b00100,
+            ],
+        ),
+        (
+            'Z',
+            &[
+                0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b11111,
+            ],
+        ),
+        (
+            '0',
+            &[
+                0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110,
+            ],
+        ),
+        (
+            '1',
+            &[
+                0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110,
+            ],
+        ),
+        (
+            '2',
+            &[
+                0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111,
+            ],
+        ),
+        (
+            '3',
+            &[
+                0b11110, 0b00001, 0b00110, 0b00001, 0b00001, 0b10001, 0b01110,
+            ],
+        ),
+        (
+            '4',
+            &[
+                0b00011, 0b00101, 0b01001, 0b10001, 0b11111, 0b00001, 0b00001,
+            ],
+        ),
+        (
+            '5',
+            &[
+                0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110,
+            ],
+        ),
+        (
+            '6',
+            &[
+                0b01110, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b01110,
+            ],
+        ),
+        (
+            '7',
+            &[
+                0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b10000, 0b10000,
+            ],
+        ),
+        (
+            '8',
+            &[
+                0b01110, 0b10001, 0b01110, 0b10001, 0b10001, 0b10001, 0b01110,
+            ],
+        ),
+        (
+            '9',
+            &[
+                0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b10001, 0b01110,
+            ],
+        ),
     ];
 
     let char_w = 6;
@@ -904,10 +1195,14 @@ fn draw_text_label(image: &mut RasterImage, text: &str, width: u32, height: u32)
 
 /// Draw ground grid for contact sheet panels.
 fn draw_ground_ssao(
-    image: &mut RasterImage, zbuffer: &mut Vec<f64>,
-    center: Vec3, extent: f64,
-    view: &Mat4, mvp: &Mat4,
-    rw: u32, rh: u32,
+    image: &mut RasterImage,
+    zbuffer: &mut Vec<f64>,
+    center: Vec3,
+    extent: f64,
+    view: &Mat4,
+    mvp: &Mat4,
+    rw: u32,
+    rh: u32,
 ) {
     let z_ground = center.z - extent * 0.5;
     let step = extent / 10.0;
@@ -933,11 +1228,16 @@ fn draw_ground_ssao(
 
 /// Draw a line into the image with z-buffer (contact sheet version).
 fn draw_line_world_ssao(
-    image: &mut RasterImage, zbuffer: &mut Vec<f64>,
-    p0: Vec3, p1: Vec3,
-    view: &Mat4, mvp: &Mat4,
-    color: Vec3, width: i32,
-    rw: u32, rh: u32,
+    image: &mut RasterImage,
+    zbuffer: &mut Vec<f64>,
+    p0: Vec3,
+    p1: Vec3,
+    view: &Mat4,
+    mvp: &Mat4,
+    color: Vec3,
+    width: i32,
+    rw: u32,
+    rh: u32,
 ) {
     let tp0 = mvp.transform_point(p0);
     let tp1 = mvp.transform_point(p1);
@@ -990,8 +1290,14 @@ fn draw_line_world_ssao(
             }
         }
         let e2 = 2 * err;
-        if e2 > -dy { err -= dy; x += sx; }
-        if e2 < dx { err += dx; y += sy; }
+        if e2 > -dy {
+            err -= dy;
+            x += sx;
+        }
+        if e2 < dx {
+            err += dx;
+            y += sy;
+        }
     }
 }
 
@@ -1019,15 +1325,23 @@ fn rasterize_triangles_contact(
             screen_verts[f.c as usize],
         ];
 
-        if tri[0].x == tri[1].x && tri[1].x == tri[2].x
-            && tri[0].y == tri[1].y && tri[1].y == tri[2].y {
+        if tri[0].x == tri[1].x
+            && tri[1].x == tri[2].x
+            && tri[0].y == tri[1].y
+            && tri[1].y == tri[2].y
+        {
             continue;
         }
 
         let min_x = tri[0].x.min(tri[1].x).min(tri[2].x).floor().max(0.0) as u32;
         let max_x = tri[0].x.max(tri[1].x).max(tri[2].x).ceil().min(width - 1.0) as u32;
         let min_y = tri[0].y.min(tri[1].y).min(tri[2].y).floor().max(0.0) as u32;
-        let max_y = tri[0].y.max(tri[1].y).max(tri[2].y).ceil().min(height - 1.0) as u32;
+        let max_y = tri[0]
+            .y
+            .max(tri[1].y)
+            .max(tri[2].y)
+            .ceil()
+            .min(height - 1.0) as u32;
         if min_x > max_x || min_y > max_y {
             continue;
         }
@@ -1059,11 +1373,18 @@ fn rasterize_triangles_contact(
                 let w = 1.0 - u - v;
 
                 let eps = 1e-4;
-                if u < -eps || v < -eps || w < -eps || u > 1.0 + eps || v > 1.0 + eps || w > 1.0 + eps {
+                if u < -eps
+                    || v < -eps
+                    || w < -eps
+                    || u > 1.0 + eps
+                    || v > 1.0 + eps
+                    || w > 1.0 + eps
+                {
                     continue;
                 }
 
-                let z = w * depths[f.a as usize] + u * depths[f.b as usize] + v * depths[f.c as usize];
+                let z =
+                    w * depths[f.a as usize] + u * depths[f.b as usize] + v * depths[f.c as usize];
                 let idx = (y * image.width + x) as usize;
                 if z >= zbuffer[idx] - 1e-6 {
                     continue;
@@ -1091,7 +1412,6 @@ fn rasterize_triangles_contact(
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1103,10 +1423,17 @@ mod tests {
         let rm = RenderMesh::from_mesh(&mesh, Vec3::new(100.0, 150.0, 200.0));
         let camera = Camera::default();
         let img = render_scene(
-            &[rm], 100, 100, &camera, 2,
+            &[rm],
+            100,
+            100,
+            &camera,
+            2,
             Vec3::new(255.0, 255.0, 255.0),
-            true, true, false,
-        ).unwrap();
+            true,
+            true,
+            false,
+        )
+        .unwrap();
         assert_eq!(img.width, 100);
         assert_eq!(img.height, 100);
         assert_eq!(img.pixels.len(), 100 * 100 * 4);

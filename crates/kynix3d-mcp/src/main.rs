@@ -11,14 +11,14 @@
 //!   kynix_pipe, kynix_clearance, kynix_section, kynix_features, kynix_lint
 
 use kynix3d_core::errors::{KynixError, Result};
+use kynix3d_core::export::{self, Format};
 use kynix3d_core::math::Vec3;
 use kynix3d_core::mesh::Mesh;
 use kynix3d_core::pipe::{eval_pipe, PipeNode};
-use kynix3d_core::primitives::{PrimitiveParams, Primitive};
+use kynix3d_core::primitives::{Primitive, PrimitiveParams};
 use kynix3d_core::query::{clearance, features, lint, section, SectionSpec};
 use kynix3d_core::scene::{Operation, Scene, SCENE_FILE};
 use kynix3d_core::validate;
-use kynix3d_core::export::{self, Format};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::{self, BufRead, Write};
@@ -97,8 +97,14 @@ fn err_result(code: &str, message: String) -> Value {
 // ── Tool implementations ────────────────────────────────────────────────────
 
 fn tool_create(args: &Value, sess: &mut Session) -> Result<Value> {
-    let name = args.get("name").and_then(|v| v.as_str()).unwrap_or("session");
-    let backend = args.get("backend").and_then(|v| v.as_str()).unwrap_or("mesh");
+    let name = args
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("session");
+    let backend = args
+        .get("backend")
+        .and_then(|v| v.as_str())
+        .unwrap_or("mesh");
     let dir = args
         .get("dir")
         .and_then(|v| v.as_str())
@@ -131,7 +137,10 @@ fn tool_add(args: &Value, sess: &mut Session) -> Result<Value> {
         .get("primitive")
         .and_then(|v| v.as_str())
         .ok_or_else(|| KynixError::other("missing 'primitive'"))?;
-    let color = args.get("color").and_then(|v| v.as_str()).map(|s| s.to_string());
+    let color = args
+        .get("color")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
 
     let mut pp = PrimitiveParams {
         primitive: match primitive {
@@ -144,11 +153,22 @@ fn tool_add(args: &Value, sess: &mut Session) -> Result<Value> {
             "pipe" => Primitive::Pipe,
             "polygon" | "extrude_polygon" => Primitive::ExtrudePolygon,
             "revolve" => Primitive::Revolve,
-            _ => return Err(KynixError::UnknownPrimitive { primitive: primitive.to_string() }),
+            _ => {
+                return Err(KynixError::UnknownPrimitive {
+                    primitive: primitive.to_string(),
+                })
+            }
         },
-        at: args.get("at").and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok()).map(Vec3::from),
-        axis: args.get("axis").and_then(|v| v.as_str().map(|s| s.to_string())),
-        size: args.get("size").and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok()),
+        at: args
+            .get("at")
+            .and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok())
+            .map(Vec3::from),
+        axis: args
+            .get("axis")
+            .and_then(|v| v.as_str().map(|s| s.to_string())),
+        size: args
+            .get("size")
+            .and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok()),
         radius: args.get("radius").and_then(|v| v.as_f64()),
         height: args.get("height").and_then(|v| v.as_f64()),
         radius_bottom: args.get("radius_bottom").and_then(|v| v.as_f64()),
@@ -157,11 +177,19 @@ fn tool_add(args: &Value, sess: &mut Session) -> Result<Value> {
         minor_radius: args.get("minor_radius").and_then(|v| v.as_f64()),
         outer_radius: args.get("outer_radius").and_then(|v| v.as_f64()),
         inner_radius: args.get("inner_radius").and_then(|v| v.as_f64()),
-        segments: args.get("segments").and_then(|v| v.as_u64()).map(|v| v as usize),
-        subdivisions: args.get("subdivisions").and_then(|v| v.as_u64()).map(|v| v as u32),
+        segments: args
+            .get("segments")
+            .and_then(|v| v.as_u64())
+            .map(|v| v as usize),
+        subdivisions: args
+            .get("subdivisions")
+            .and_then(|v| v.as_u64())
+            .map(|v| v as u32),
         length: args.get("length").and_then(|v| v.as_f64()),
         width: args.get("width").and_then(|v| v.as_f64()),
-        points: args.get("points").and_then(|v| serde_json::from_value::<Vec<[f64; 2]>>(v.clone()).ok()),
+        points: args
+            .get("points")
+            .and_then(|v| serde_json::from_value::<Vec<[f64; 2]>>(v.clone()).ok()),
         angle: args.get("angle").and_then(|v| v.as_f64()),
     };
 
@@ -187,12 +215,22 @@ fn tool_add(args: &Value, sess: &mut Session) -> Result<Value> {
 fn tool_boolean(args: &Value, sess: &mut Session, op: &str) -> Result<Value> {
     let scene_path = sess.scene_path.clone();
     let scene = sess.ensure_scene()?;
-    let target = args.get("target").and_then(|v| v.as_str()).ok_or_else(|| KynixError::other("missing 'target'"))?;
-    let tool = args.get("tool").and_then(|v| v.as_str()).ok_or_else(|| KynixError::other("missing 'tool'"))?;
+    let target = args
+        .get("target")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| KynixError::other("missing 'target'"))?;
+    let tool = args
+        .get("tool")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| KynixError::other("missing 'tool'"))?;
 
     if !scene.has_part(target) || !scene.has_part(tool) {
         return Err(KynixError::UnknownPart {
-            name: if !scene.has_part(target) { target.to_string() } else { tool.to_string() },
+            name: if !scene.has_part(target) {
+                target.to_string()
+            } else {
+                tool.to_string()
+            },
             available: scene.part_names().join(", "),
         });
     }
@@ -208,8 +246,8 @@ fn tool_boolean(args: &Value, sess: &mut Session, op: &str) -> Result<Value> {
         meshes.push((pname.clone(), mesh));
     }
 
-    let target_mesh = meshes.iter().find(|(n,_)| n == target).unwrap().1.clone();
-    let tool_mesh = meshes.iter().find(|(n,_)| n == tool).unwrap().1.clone();
+    let target_mesh = meshes.iter().find(|(n, _)| n == target).unwrap().1.clone();
+    let tool_mesh = meshes.iter().find(|(n, _)| n == tool).unwrap().1.clone();
 
     let result_mesh = match op {
         "subtract" => kynix3d_core::boolean::cut(&target_mesh, &tool_mesh)?,
@@ -242,14 +280,27 @@ fn tool_boolean(args: &Value, sess: &mut Session, op: &str) -> Result<Value> {
 fn tool_move(args: &Value, sess: &mut Session) -> Result<Value> {
     let scene_path = sess.scene_path.clone();
     let scene = sess.ensure_scene()?;
-    let name = args.get("name").and_then(|v| v.as_str()).ok_or_else(|| KynixError::other("missing 'name'"))?;
-    let by = args.get("by").and_then(|v| Some(serde_json::from_value::<[f64; 3]>(v.clone()).ok())).flatten().ok_or_else(|| KynixError::other("missing or invalid 'by' [x,y,z]"))?;
+    let name = args
+        .get("name")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| KynixError::other("missing 'name'"))?;
+    let by = args
+        .get("by")
+        .and_then(|v| Some(serde_json::from_value::<[f64; 3]>(v.clone()).ok()))
+        .flatten()
+        .ok_or_else(|| KynixError::other("missing or invalid 'by' [x,y,z]"))?;
 
     if !scene.has_part(name) {
-        return Err(KynixError::UnknownPart { name: name.to_string(), available: scene.part_names().join(", ") });
+        return Err(KynixError::UnknownPart {
+            name: name.to_string(),
+            available: scene.part_names().join(", "),
+        });
     }
 
-    scene.apply(Operation::Move { name: name.to_string(), by: [by[0], by[1], by[2]] });
+    scene.apply(Operation::Move {
+        name: name.to_string(),
+        by: [by[0], by[1], by[2]],
+    });
     if let Some(path) = scene_path {
         scene.save(&path)?;
     }
@@ -260,51 +311,94 @@ fn tool_move(args: &Value, sess: &mut Session) -> Result<Value> {
 fn tool_rotate(args: &Value, sess: &mut Session) -> Result<Value> {
     let scene_path = sess.scene_path.clone();
     let scene = sess.ensure_scene()?;
-    let name = args.get("name").and_then(|v| v.as_str()).ok_or_else(|| KynixError::other("missing 'name'"))?;
-    let deg = args.get("deg").and_then(|v| v.as_f64()).ok_or_else(|| KynixError::other("missing 'deg'"))?;
-    let axis_str = args.get("axis").and_then(|v| v.as_str()).unwrap_or("Z").to_string();
+    let name = args
+        .get("name")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| KynixError::other("missing 'name'"))?;
+    let deg = args
+        .get("deg")
+        .and_then(|v| v.as_f64())
+        .ok_or_else(|| KynixError::other("missing 'deg'"))?;
+    let axis_str = args
+        .get("axis")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Z")
+        .to_string();
 
     if !scene.has_part(name) {
-        return Err(KynixError::UnknownPart { name: name.to_string(), available: scene.part_names().join(", ") });
+        return Err(KynixError::UnknownPart {
+            name: name.to_string(),
+            available: scene.part_names().join(", "),
+        });
     }
 
     let axis_clone = axis_str.clone();
-    scene.apply(Operation::Rotate { name: name.to_string(), deg, axis: Some(axis_str), pivot: None });
+    scene.apply(Operation::Rotate {
+        name: name.to_string(),
+        deg,
+        axis: Some(axis_str),
+        pivot: None,
+    });
     if let Some(path) = scene_path {
         scene.save(&path)?;
     }
 
-    Ok(ok_result(serde_json::json!({ "name": name, "deg": deg, "axis": axis_clone })))
+    Ok(ok_result(
+        serde_json::json!({ "name": name, "deg": deg, "axis": axis_clone }),
+    ))
 }
 
 fn tool_scale(args: &Value, sess: &mut Session) -> Result<Value> {
     let scene_path = sess.scene_path.clone();
     let scene = sess.ensure_scene()?;
-    let name = args.get("name").and_then(|v| v.as_str()).ok_or_else(|| KynixError::other("missing 'name'"))?;
-    let factor = args.get("factor").and_then(|v| v.as_f64()).ok_or_else(|| KynixError::other("missing 'factor'"))?;
+    let name = args
+        .get("name")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| KynixError::other("missing 'name'"))?;
+    let factor = args
+        .get("factor")
+        .and_then(|v| v.as_f64())
+        .ok_or_else(|| KynixError::other("missing 'factor'"))?;
 
     if !scene.has_part(name) {
-        return Err(KynixError::UnknownPart { name: name.to_string(), available: scene.part_names().join(", ") });
+        return Err(KynixError::UnknownPart {
+            name: name.to_string(),
+            available: scene.part_names().join(", "),
+        });
     }
 
-    scene.apply(Operation::Scale { name: name.to_string(), factor, pivot: None });
+    scene.apply(Operation::Scale {
+        name: name.to_string(),
+        factor,
+        pivot: None,
+    });
     if let Some(path) = scene_path {
         scene.save(&path)?;
     }
 
-    Ok(ok_result(serde_json::json!({ "name": name, "factor": factor })))
+    Ok(ok_result(
+        serde_json::json!({ "name": name, "factor": factor }),
+    ))
 }
 
 fn tool_delete(args: &Value, sess: &mut Session) -> Result<Value> {
     let scene_path = sess.scene_path.clone();
     let scene = sess.ensure_scene()?;
-    let name = args.get("name").and_then(|v| v.as_str()).ok_or_else(|| KynixError::other("missing 'name'"))?;
+    let name = args
+        .get("name")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| KynixError::other("missing 'name'"))?;
 
     if !scene.has_part(name) {
-        return Err(KynixError::UnknownPart { name: name.to_string(), available: scene.part_names().join(", ") });
+        return Err(KynixError::UnknownPart {
+            name: name.to_string(),
+            available: scene.part_names().join(", "),
+        });
     }
 
-    scene.apply(Operation::Delete { name: name.to_string() });
+    scene.apply(Operation::Delete {
+        name: name.to_string(),
+    });
     if let Some(path) = scene_path {
         scene.save(&path)?;
     }
@@ -315,10 +409,19 @@ fn tool_delete(args: &Value, sess: &mut Session) -> Result<Value> {
 fn tool_rename(args: &Value, sess: &mut Session) -> Result<Value> {
     let scene_path = sess.scene_path.clone();
     let scene = sess.ensure_scene()?;
-    let old = args.get("old").and_then(|v| v.as_str()).ok_or_else(|| KynixError::other("missing 'old'"))?;
-    let new = args.get("new").and_then(|v| v.as_str()).ok_or_else(|| KynixError::other("missing 'new'"))?;
+    let old = args
+        .get("old")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| KynixError::other("missing 'old'"))?;
+    let new = args
+        .get("new")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| KynixError::other("missing 'new'"))?;
 
-    scene.apply(Operation::Rename { old: old.to_string(), new: new.to_string() });
+    scene.apply(Operation::Rename {
+        old: old.to_string(),
+        new: new.to_string(),
+    });
     if let Some(path) = scene_path {
         scene.save(&path)?;
     }
@@ -329,15 +432,26 @@ fn tool_rename(args: &Value, sess: &mut Session) -> Result<Value> {
 fn tool_color(args: &Value, sess: &mut Session) -> Result<Value> {
     let scene_path = sess.scene_path.clone();
     let scene = sess.ensure_scene()?;
-    let name = args.get("name").and_then(|v| v.as_str()).ok_or_else(|| KynixError::other("missing 'name'"))?;
-    let color = args.get("color").and_then(|v| v.as_str()).ok_or_else(|| KynixError::other("missing 'color'"))?;
+    let name = args
+        .get("name")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| KynixError::other("missing 'name'"))?;
+    let color = args
+        .get("color")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| KynixError::other("missing 'color'"))?;
 
-    scene.apply(Operation::Color { name: name.to_string(), color: Some(color.to_string()) });
+    scene.apply(Operation::Color {
+        name: name.to_string(),
+        color: Some(color.to_string()),
+    });
     if let Some(path) = scene_path {
         scene.save(&path)?;
     }
 
-    Ok(ok_result(serde_json::json!({ "name": name, "color": color })))
+    Ok(ok_result(
+        serde_json::json!({ "name": name, "color": color }),
+    ))
 }
 
 fn tool_list(_args: &Value, sess: &mut Session) -> Result<Value> {
@@ -351,10 +465,16 @@ fn tool_list(_args: &Value, sess: &mut Session) -> Result<Value> {
 
 fn tool_info(args: &Value, sess: &mut Session) -> Result<Value> {
     let scene = sess.ensure_scene()?;
-    let name = args.get("name").and_then(|v| v.as_str()).ok_or_else(|| KynixError::other("missing 'name'"))?;
+    let name = args
+        .get("name")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| KynixError::other("missing 'name'"))?;
 
     if !scene.has_part(name) {
-        return Err(KynixError::UnknownPart { name: name.to_string(), available: scene.part_names().join(", ") });
+        return Err(KynixError::UnknownPart {
+            name: name.to_string(),
+            available: scene.part_names().join(", "),
+        });
     }
 
     let pd = &scene.parts[name];
@@ -368,7 +488,10 @@ fn tool_info(args: &Value, sess: &mut Session) -> Result<Value> {
 
 fn tool_check(args: &Value, sess: &mut Session) -> Result<Value> {
     let scene = sess.ensure_scene()?;
-    let strict = args.get("strict").and_then(|v| v.as_bool()).unwrap_or(false);
+    let strict = args
+        .get("strict")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
 
     let meshes = build_all_scene_meshes(scene)?;
     let report = validate::validate_model(&scene.name, &meshes, strict);
@@ -378,8 +501,14 @@ fn tool_check(args: &Value, sess: &mut Session) -> Result<Value> {
 
 fn tool_export(args: &Value, sess: &mut Session) -> Result<Value> {
     let scene = sess.ensure_scene()?;
-    let output = args.get("output").and_then(|v| v.as_str()).ok_or_else(|| KynixError::other("missing 'output'"))?;
-    let format = args.get("format").and_then(|v| v.as_str()).map(|s| s.to_string());
+    let output = args
+        .get("output")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| KynixError::other("missing 'output'"))?;
+    let format = args
+        .get("format")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
     let fused = args.get("fused").and_then(|v| v.as_bool()).unwrap_or(false);
 
     let meshes = build_all_scene_meshes(scene)?;
@@ -388,7 +517,8 @@ fn tool_export(args: &Value, sess: &mut Session) -> Result<Value> {
     let fmt = if let Some(f) = format {
         Format::from_str(&f).ok_or_else(|| KynixError::other(format!("unknown format: {}", f)))?
     } else {
-        Format::from_path(path).ok_or_else(|| KynixError::other("cannot determine format from extension"))?
+        Format::from_path(path)
+            .ok_or_else(|| KynixError::other("cannot determine format from extension"))?
     };
 
     if fused && meshes.len() > 1 {
@@ -407,6 +537,8 @@ fn tool_export(args: &Value, sess: &mut Session) -> Result<Value> {
         Format::Glb => "glb",
         Format::Ply => "ply",
         Format::Step => "step",
+        Format::Usdz => "usdz",
+        Format::ThreeMf => "3mf",
     };
 
     Ok(ok_result(serde_json::json!({
@@ -417,7 +549,10 @@ fn tool_export(args: &Value, sess: &mut Session) -> Result<Value> {
 
 fn tool_preview(args: &Value, sess: &mut Session) -> Result<Value> {
     let scene = sess.ensure_scene()?;
-    let output = args.get("output").and_then(|v| v.as_str()).ok_or_else(|| KynixError::other("missing 'output'"))?;
+    let output = args
+        .get("output")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| KynixError::other("missing 'output'"))?;
     let width = args.get("width").and_then(|v| v.as_u64()).unwrap_or(800) as u32;
     let height = args.get("height").and_then(|v| v.as_u64()).unwrap_or(600) as u32;
 
@@ -426,16 +561,24 @@ fn tool_preview(args: &Value, sess: &mut Session) -> Result<Value> {
         return Err(KynixError::NothingToRender);
     }
 
-    use kynix3d_core::rasterizer::{self, RenderMesh, Camera};
+    use kynix3d_core::rasterizer::{self, Camera, RenderMesh};
 
-    let rmeshes: Vec<RenderMesh> = meshes.iter().map(|(name, m)| {
-        RenderMesh::from_mesh(m, Vec3::new(100.0, 150.0, 200.0))
-    }).collect();
+    let rmeshes: Vec<RenderMesh> = meshes
+        .iter()
+        .map(|(name, m)| RenderMesh::from_mesh(m, Vec3::new(100.0, 150.0, 200.0)))
+        .collect();
 
     let camera = Camera::default();
     let img = rasterizer::render_scene(
-        &rmeshes, width, height, &camera, 2,
-        Vec3::new(255.0, 255.0, 255.0), true, true, false,
+        &rmeshes,
+        width,
+        height,
+        &camera,
+        2,
+        Vec3::new(255.0, 255.0, 255.0),
+        true,
+        true,
+        false,
     )?;
 
     let img_buffer = image::RgbaImage::from_raw(img.width, img.height, img.pixels.clone())
@@ -458,7 +601,9 @@ fn tool_undo(args: &Value, sess: &mut Session) -> Result<Value> {
         }
         Ok(ok_result(serde_json::json!({ "undone": true })))
     } else {
-        Ok(ok_result(serde_json::json!({ "undone": false, "message": "nothing to undo" })))
+        Ok(ok_result(
+            serde_json::json!({ "undone": false, "message": "nothing to undo" }),
+        ))
     }
 }
 
@@ -471,59 +616,82 @@ fn tool_redo(args: &Value, sess: &mut Session) -> Result<Value> {
         }
         Ok(ok_result(serde_json::json!({ "redone": true })))
     } else {
-        Ok(ok_result(serde_json::json!({ "redone": false, "message": "nothing to redo" })))
+        Ok(ok_result(
+            serde_json::json!({ "redone": false, "message": "nothing to redo" }),
+        ))
     }
 }
 
 fn tool_chamfer(args: &Value, sess: &mut Session) -> Result<Value> {
+    let scene_path = sess.scene_path.clone();
     let scene = sess.ensure_scene()?;
     let distance = args.get("distance").and_then(|v| v.as_f64()).unwrap_or(1.0);
     let angle = args.get("angle").and_then(|v| v.as_f64()).unwrap_or(30.0);
-    let meshes = build_all_scene_meshes(scene)?;
-    for (name, mesh) in &meshes {
-        let modified = kynix3d_core::modify::chamfer(mesh, distance, angle)?;
-        println!("chamfered {}: {} faces, {} verts", name, modified.face_count(), modified.vertex_count());
+    let count = scene.parts.len();
+    scene.apply(Operation::Chamfer { distance, angle });
+    if let Some(path) = scene_path {
+        scene.save(&path)?;
     }
-    Ok(ok_result(serde_json::json!({ "result": "chamfered" })))
+    Ok(ok_result(
+        serde_json::json!({ "operation": "chamfer", "affected_parts": count, "distance": distance, "angle": angle }),
+    ))
 }
 
 fn tool_bevel(args: &Value, sess: &mut Session) -> Result<Value> {
+    let scene_path = sess.scene_path.clone();
     let scene = sess.ensure_scene()?;
     let radius = args.get("radius").and_then(|v| v.as_f64()).unwrap_or(1.0);
     let angle = args.get("angle").and_then(|v| v.as_f64()).unwrap_or(30.0);
     let segments = args.get("segments").and_then(|v| v.as_u64()).unwrap_or(3) as usize;
-    let meshes = build_all_scene_meshes(scene)?;
-    for (name, mesh) in &meshes {
-        let modified = kynix3d_core::modify::bevel(mesh, radius, angle, segments)?;
-        println!("beveled {}: {} faces, {} verts", name, modified.face_count(), modified.vertex_count());
+    let count = scene.parts.len();
+    scene.apply(Operation::Bevel {
+        radius,
+        angle,
+        segments,
+    });
+    if let Some(path) = scene_path {
+        scene.save(&path)?;
     }
-    Ok(ok_result(serde_json::json!({ "result": "beveled" })))
+    Ok(ok_result(
+        serde_json::json!({ "operation": "bevel", "affected_parts": count, "radius": radius, "angle": angle, "segments": segments }),
+    ))
 }
 
 fn tool_shell(args: &Value, sess: &mut Session) -> Result<Value> {
+    let scene_path = sess.scene_path.clone();
     let scene = sess.ensure_scene()?;
-    let thickness = args.get("thickness").and_then(|v| v.as_f64()).unwrap_or(1.0);
-    let meshes = build_all_scene_meshes(scene)?;
-    for (name, mesh) in &meshes {
-        let modified = kynix3d_core::modify::shell(mesh, thickness)?;
-        println!("shelled {}: {} faces, {} verts", name, modified.face_count(), modified.vertex_count());
+    let thickness = args
+        .get("thickness")
+        .and_then(|v| v.as_f64())
+        .unwrap_or(1.0);
+    let count = scene.parts.len();
+    scene.apply(Operation::Shell { thickness });
+    if let Some(path) = scene_path {
+        scene.save(&path)?;
     }
-    Ok(ok_result(serde_json::json!({ "result": "shelled" })))
+    Ok(ok_result(
+        serde_json::json!({ "operation": "shell", "affected_parts": count, "thickness": thickness }),
+    ))
 }
 
 fn tool_subdivide(args: &Value, sess: &mut Session) -> Result<Value> {
+    let scene_path = sess.scene_path.clone();
     let scene = sess.ensure_scene()?;
     let iterations = args.get("iterations").and_then(|v| v.as_u64()).unwrap_or(1) as usize;
-    let meshes = build_all_scene_meshes(scene)?;
-    for (name, mesh) in &meshes {
-        let modified = kynix3d_core::modify::subdivide_catmull_clark(mesh, iterations)?;
-        println!("subdivided {}: {} faces, {} verts", name, modified.face_count(), modified.vertex_count());
+    let count = scene.parts.len();
+    scene.apply(Operation::Subdivide { iterations });
+    if let Some(path) = scene_path {
+        scene.save(&path)?;
     }
-    Ok(ok_result(serde_json::json!({ "result": "subdivided" })))
+    Ok(ok_result(
+        serde_json::json!({ "operation": "subdivide", "affected_parts": count, "iterations": iterations }),
+    ))
 }
 
 fn tool_pipe(args: &Value, _sess: &mut Session) -> Result<Value> {
-    let pipe_json = args.get("pipe").ok_or_else(|| KynixError::other("missing 'pipe'"))?;
+    let pipe_json = args
+        .get("pipe")
+        .ok_or_else(|| KynixError::other("missing 'pipe'"))?;
     let node: PipeNode = serde_json::from_value(pipe_json.clone())
         .map_err(|e| KynixError::other(format!("invalid pipe: {}", e)))?;
     let mesh = eval_pipe(&node)?;
@@ -539,19 +707,29 @@ fn tool_pipe(args: &Value, _sess: &mut Session) -> Result<Value> {
 
 fn tool_clearance(args: &Value, sess: &mut Session) -> Result<Value> {
     let scene = sess.ensure_scene()?;
-    let part_a = args.get("part_a").and_then(|v| v.as_str()).ok_or_else(|| KynixError::other("missing 'part_a'"))?;
-    let part_b = args.get("part_b").and_then(|v| v.as_str()).ok_or_else(|| KynixError::other("missing 'part_b'"))?;
+    let part_a = args
+        .get("part_a")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| KynixError::other("missing 'part_a'"))?;
+    let part_b = args
+        .get("part_b")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| KynixError::other("missing 'part_b'"))?;
 
     if !scene.has_part(part_a) || !scene.has_part(part_b) {
         return Err(KynixError::UnknownPart {
-            name: if !scene.has_part(part_a) { part_a.to_string() } else { part_b.to_string() },
+            name: if !scene.has_part(part_a) {
+                part_a.to_string()
+            } else {
+                part_b.to_string()
+            },
             available: scene.part_names().join(", "),
         });
     }
 
     let meshes = build_all_scene_meshes(scene)?;
-    let mesh_a = meshes.iter().find(|(n,_)| n == part_a).unwrap().1.clone();
-    let mesh_b = meshes.iter().find(|(n,_)| n == part_b).unwrap().1.clone();
+    let mesh_a = meshes.iter().find(|(n, _)| n == part_a).unwrap().1.clone();
+    let mesh_b = meshes.iter().find(|(n, _)| n == part_b).unwrap().1.clone();
 
     let report = clearance(&mesh_a, &mesh_b)?;
     Ok(ok_result(serde_json::to_value(&report)?))
@@ -559,16 +737,25 @@ fn tool_clearance(args: &Value, sess: &mut Session) -> Result<Value> {
 
 fn tool_section(args: &Value, sess: &mut Session) -> Result<Value> {
     let scene = sess.ensure_scene()?;
-    let name = args.get("name").and_then(|v| v.as_str()).ok_or_else(|| KynixError::other("missing 'name'"))?;
+    let name = args
+        .get("name")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| KynixError::other("missing 'name'"))?;
     let axis = args.get("axis").and_then(|v| v.as_u64()).unwrap_or(2) as usize;
-    let value = args.get("value").and_then(|v| v.as_f64()).ok_or_else(|| KynixError::other("missing 'value'"))?;
+    let value = args
+        .get("value")
+        .and_then(|v| v.as_f64())
+        .ok_or_else(|| KynixError::other("missing 'value'"))?;
 
     if !scene.has_part(name) {
-        return Err(KynixError::UnknownPart { name: name.to_string(), available: scene.part_names().join(", ") });
+        return Err(KynixError::UnknownPart {
+            name: name.to_string(),
+            available: scene.part_names().join(", "),
+        });
     }
 
     let meshes = build_all_scene_meshes(scene)?;
-    let mesh = meshes.iter().find(|(n,_)| n == name).unwrap().1.clone();
+    let mesh = meshes.iter().find(|(n, _)| n == name).unwrap().1.clone();
 
     let result = section(&mesh, SectionSpec { axis, value })?;
     Ok(ok_result(serde_json::to_value(&result)?))
@@ -576,14 +763,20 @@ fn tool_section(args: &Value, sess: &mut Session) -> Result<Value> {
 
 fn tool_features(args: &Value, sess: &mut Session) -> Result<Value> {
     let scene = sess.ensure_scene()?;
-    let name = args.get("name").and_then(|v| v.as_str()).ok_or_else(|| KynixError::other("missing 'name'"))?;
+    let name = args
+        .get("name")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| KynixError::other("missing 'name'"))?;
 
     if !scene.has_part(name) {
-        return Err(KynixError::UnknownPart { name: name.to_string(), available: scene.part_names().join(", ") });
+        return Err(KynixError::UnknownPart {
+            name: name.to_string(),
+            available: scene.part_names().join(", "),
+        });
     }
 
     let meshes = build_all_scene_meshes(scene)?;
-    let mesh = meshes.iter().find(|(n,_)| n == name).unwrap().1.clone();
+    let mesh = meshes.iter().find(|(n, _)| n == name).unwrap().1.clone();
 
     let result = features(&mesh, name)?;
     Ok(ok_result(serde_json::to_value(&result)?))
@@ -599,7 +792,7 @@ fn tool_lint(_args: &Value, sess: &mut Session) -> Result<Value> {
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
 fn build_mesh_from_params(primitive: &str, params: &Value) -> Result<Mesh> {
-    use kynix3d_core::primitives::{PrimitiveParams, Primitive};
+    use kynix3d_core::primitives::{Primitive, PrimitiveParams};
 
     let prim = match primitive {
         "cube" | "box" => Primitive::Box,
@@ -611,14 +804,25 @@ fn build_mesh_from_params(primitive: &str, params: &Value) -> Result<Mesh> {
         "pipe" => Primitive::Pipe,
         "polygon" | "extrude_polygon" => Primitive::ExtrudePolygon,
         "revolve" => Primitive::Revolve,
-        _ => return Err(KynixError::UnknownPrimitive { primitive: primitive.to_string() }),
+        _ => {
+            return Err(KynixError::UnknownPrimitive {
+                primitive: primitive.to_string(),
+            })
+        }
     };
 
     let pp = PrimitiveParams {
         primitive: prim,
-        at: params.get("at").and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok()).map(Vec3::from),
-        axis: params.get("axis").and_then(|v| v.as_str().map(|s| s.to_string())),
-        size: params.get("size").and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok()),
+        at: params
+            .get("at")
+            .and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok())
+            .map(Vec3::from),
+        axis: params
+            .get("axis")
+            .and_then(|v| v.as_str().map(|s| s.to_string())),
+        size: params
+            .get("size")
+            .and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok()),
         radius: params.get("radius").and_then(|v| v.as_f64()),
         height: params.get("height").and_then(|v| v.as_f64()),
         radius_bottom: params.get("radius_bottom").and_then(|v| v.as_f64()),
@@ -627,11 +831,19 @@ fn build_mesh_from_params(primitive: &str, params: &Value) -> Result<Mesh> {
         minor_radius: params.get("minor_radius").and_then(|v| v.as_f64()),
         outer_radius: params.get("outer_radius").and_then(|v| v.as_f64()),
         inner_radius: params.get("inner_radius").and_then(|v| v.as_f64()),
-        segments: params.get("segments").and_then(|v| v.as_u64()).map(|v| v as usize),
-        subdivisions: params.get("subdivisions").and_then(|v| v.as_u64()).map(|v| v as u32),
+        segments: params
+            .get("segments")
+            .and_then(|v| v.as_u64())
+            .map(|v| v as usize),
+        subdivisions: params
+            .get("subdivisions")
+            .and_then(|v| v.as_u64())
+            .map(|v| v as u32),
         length: params.get("length").and_then(|v| v.as_f64()),
         width: params.get("width").and_then(|v| v.as_f64()),
-        points: params.get("points").and_then(|v| serde_json::from_value::<Vec<[f64; 2]>>(v.clone()).ok()),
+        points: params
+            .get("points")
+            .and_then(|v| serde_json::from_value::<Vec<[f64; 2]>>(v.clone()).ok()),
         angle: params.get("angle").and_then(|v| v.as_f64()),
     };
 
@@ -639,13 +851,7 @@ fn build_mesh_from_params(primitive: &str, params: &Value) -> Result<Mesh> {
 }
 
 fn build_all_scene_meshes(scene: &Scene) -> Result<Vec<(String, Mesh)>> {
-    let mut meshes = Vec::new();
-    for name in scene.part_names() {
-        let pd = &scene.parts[&name];
-        let mesh = build_mesh_from_params(&pd.primitive, &pd.params)?;
-        meshes.push((name.clone(), mesh));
-    }
-    Ok(meshes)
+    scene.build_meshes()
 }
 
 // ── JSON-RPC dispatch ───────────────────────────────────────────────────────
@@ -662,12 +868,18 @@ fn handle_request(line: &str, sess: &mut Session) -> Value {
     let result = match req.method.as_str() {
         "initialize" => handle_initialize(&req.params),
         "initialized" => {
-            if is_notification { return Value::Null; }
+            if is_notification {
+                return Value::Null;
+            }
             ok_result(serde_json::json!({}))
         }
         "tools/list" => handle_tools_list(),
         "tools/call" => handle_tools_call(&req.params, sess),
-        _ => jsonrpc_error(id.clone(), -32601, format!("method not found: {}", req.method)),
+        _ => jsonrpc_error(
+            id.clone(),
+            -32601,
+            format!("method not found: {}", req.method),
+        ),
     };
 
     if is_notification {
@@ -730,7 +942,10 @@ fn handle_tools_list() -> Value {
 
 fn handle_tools_call(params: &Value, sess: &mut Session) -> Value {
     let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
-    let args = params.get("arguments").cloned().unwrap_or(serde_json::json!({}));
+    let args = params
+        .get("arguments")
+        .cloned()
+        .unwrap_or(serde_json::json!({}));
 
     let result = match name {
         "kynix_create" => tool_create(&args, sess),

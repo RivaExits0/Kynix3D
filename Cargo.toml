@@ -4,6 +4,7 @@ members = [
     "crates/kynix3d-core",
     "crates/kynix3d-cli",
     "crates/kynix3d-mcp",
+    "wasm",
 ]
 # Keep the Python source as reference during the port; it will be removed
 # once the Rust port is complete and tested.

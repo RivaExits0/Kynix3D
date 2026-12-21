@@ -4,9 +4,9 @@
 //! are approximations suitable for preview/render/3D-print workflows.
 //! For exact CAD fillets/chamfers, use the build123d backend path.
 
+use crate::errors::{KynixError, Result};
 use crate::math::Vec3;
 use crate::mesh::{Face, Mesh};
-use crate::errors::{KynixError, Result};
 use std::collections::HashMap;
 
 /// Chamfer (bevel at 45°) edges of a mesh.
@@ -17,11 +17,7 @@ use std::collections::HashMap;
 /// bisector so the original edge is replaced by a flat bevel face.
 ///
 /// Returns a new mesh; the input is unchanged.
-pub fn chamfer(
-    mesh: &Mesh,
-    distance_mm: f64,
-    angle_threshold_deg: f64,
-) -> Result<Mesh> {
+pub fn chamfer(mesh: &Mesh, distance_mm: f64, angle_threshold_deg: f64) -> Result<Mesh> {
     if distance_mm <= 0.0 {
         return Err(KynixError::other("chamfer distance must be > 0"));
     }
@@ -220,10 +216,7 @@ pub fn bevel(
 /// For each face, offset its vertices along the face normal. Faces are
 /// duplicated: original faces face inward, offset faces face outward, and
 /// side walls connect the two at open edges.
-pub fn shell(
-    mesh: &Mesh,
-    thickness_mm: f64,
-) -> Result<Mesh> {
+pub fn shell(mesh: &Mesh, thickness_mm: f64) -> Result<Mesh> {
     if thickness_mm == 0.0 {
         return Err(KynixError::other("shell thickness must not be 0"));
     }
@@ -376,7 +369,8 @@ fn subdivide_cc_once(mesh: &Mesh) -> Result<Mesh> {
 
     // ---- 3. Edge points: average of edge endpoints + adjacent face points ----
     let mut edge_point_idx: HashMap<EdgeKey, u32> = HashMap::new();
-    let mut new_vertices: Vec<Vec3> = Vec::with_capacity(nverts + face_points.len() + edge_to_faces.len());
+    let mut new_vertices: Vec<Vec3> =
+        Vec::with_capacity(nverts + face_points.len() + edge_to_faces.len());
 
     // First, add all original vertices (positions will be updated below)
     for i in 0..nverts {
@@ -416,8 +410,14 @@ fn subdivide_cc_once(mesh: &Mesh) -> Result<Mesh> {
     let mut new_vertex_positions: Vec<Vec3> = vec![Vec3::ZERO; nverts];
     for i in 0..nverts {
         let p = mesh.vertices[i as usize];
-        let adj_faces = vertex_adj_faces.get(&(i as u32)).cloned().unwrap_or_default();
-        let adj_edges = vertex_adj_edges.get(&(i as u32)).cloned().unwrap_or_default();
+        let adj_faces = vertex_adj_faces
+            .get(&(i as u32))
+            .cloned()
+            .unwrap_or_default();
+        let adj_edges = vertex_adj_edges
+            .get(&(i as u32))
+            .cloned()
+            .unwrap_or_default();
         let n = adj_faces.len() as f64;
 
         if n == 0.0 {
@@ -425,10 +425,16 @@ fn subdivide_cc_once(mesh: &Mesh) -> Result<Mesh> {
             continue;
         }
 
-        let f_sum: Vec3 = adj_faces.iter().map(|&fi| face_points[fi]).fold(Vec3::ZERO, |a, b| a + b);
+        let f_sum: Vec3 = adj_faces
+            .iter()
+            .map(|&fi| face_points[fi])
+            .fold(Vec3::ZERO, |a, b| a + b);
         let f_avg = f_sum * (1.0 / n);
 
-        let r_sum: Vec3 = adj_edges.iter().map(|&key| new_vertices[edge_point_idx[&key] as usize]).fold(Vec3::ZERO, |a, b| a + b);
+        let r_sum: Vec3 = adj_edges
+            .iter()
+            .map(|&key| new_vertices[edge_point_idx[&key] as usize])
+            .fold(Vec3::ZERO, |a, b| a + b);
         let r_avg = r_sum * (1.0 / adj_edges.len() as f64);
 
         new_vertex_positions[i] = (f_avg + r_avg * 2.0 + p * (n - 3.0)) / n;
@@ -492,8 +498,8 @@ fn subdivide_cc_once(mesh: &Mesh) -> Result<Mesh> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::mesh::box_mesh;
     use crate::math::Vec3;
+    use crate::mesh::box_mesh;
 
     #[test]
     fn chamfer_box_edges() {

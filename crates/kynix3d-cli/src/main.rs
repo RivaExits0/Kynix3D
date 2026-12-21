@@ -23,15 +23,19 @@
 
 use clap::{Parser, Subcommand};
 use kynix3d_core::errors::{KynixError, Result};
-use kynix3d_core::mesh::{self, Mesh};
-use kynix3d_core::math::Vec3;
-use kynix3d_core::scene::{Scene, Operation, SCENE_FILE};
-use kynix3d_core::validate;
 use kynix3d_core::export::{self, Format};
+use kynix3d_core::math::Vec3;
+use kynix3d_core::mesh::{self, Mesh};
+use kynix3d_core::scene::{Operation, Scene, SCENE_FILE};
+use kynix3d_core::validate;
 use std::path::{Path, PathBuf};
 
 #[derive(Parser)]
-#[command(name = "kynix3d", version, about = "Pure-Rust headless 3D modeling toolkit")]
+#[command(
+    name = "kynix3d",
+    version,
+    about = "Pure-Rust headless 3D modeling toolkit"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
@@ -70,9 +74,19 @@ enum Commands {
     /// Intersect target with tool
     Intersect { target: String, tool: String },
     /// Move a part
-    Move { part: String, #[arg(long, num_args = 3)] by: Vec<f64> },
+    Move {
+        part: String,
+        #[arg(long, num_args = 3)]
+        by: Vec<f64>,
+    },
     /// Rotate a part
-    Rotate { part: String, #[arg(long, default_value = "Z")] axis: String, #[arg(long)] deg: f64 },
+    Rotate {
+        part: String,
+        #[arg(long, default_value = "Z")]
+        axis: String,
+        #[arg(long)]
+        deg: f64,
+    },
     /// Scale a part
     Scale { part: String, factor: f64 },
     /// Delete a part
@@ -82,17 +96,54 @@ enum Commands {
     /// Set part color
     Color { part: String, color: String },
     /// List parts
-    List { #[arg(long)] json: bool },
+    List {
+        #[arg(long)]
+        json: bool,
+    },
     /// Show part info
-    Info { part: String, #[arg(long)] json: bool },
+    Info {
+        part: String,
+        #[arg(long)]
+        json: bool,
+    },
     /// Render a screenshot
-    Screenshot { #[arg(short, long)] output: PathBuf, #[arg(long, default_value = "iso")] view: String, #[arg(long)] only: Option<String>, #[arg(long)] hide: Option<String>, #[arg(long)] ssao: bool },
+    Screenshot {
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(long, default_value = "iso")]
+        view: String,
+        #[arg(long)]
+        only: Option<String>,
+        #[arg(long)]
+        hide: Option<String>,
+        #[arg(long)]
+        ssao: bool,
+    },
     /// Render 4-view contact sheet studio render
-    Views { #[arg(short, long)] output: PathBuf, #[arg(long)] ssao: bool },
+    Views {
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(long)]
+        ssao: bool,
+    },
     /// Validate the scene
-    Check { #[arg(long)] json: bool, #[arg(long)] strict: bool },
+    Check {
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        strict: bool,
+    },
     /// Export the scene
-    Export { #[arg(short, long)] output: PathBuf, #[arg(long)] format: Option<String>, #[arg(long)] fused: bool, #[arg(long)] per_part: bool },
+    Export {
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(long)]
+        format: Option<String>,
+        #[arg(long)]
+        fused: bool,
+        #[arg(long)]
+        per_part: bool,
+    },
     /// Undo last operation
     Undo,
     /// Redo last undone operation
@@ -100,19 +151,52 @@ enum Commands {
     /// Show operation history
     History,
     /// Render a model file (STL/OBJ) to PNG
-    Render { model: PathBuf, #[arg(short, long)] output: PathBuf, #[arg(long, default_value = "iso")] view: String },
+    Render {
+        model: PathBuf,
+        #[arg(short, long)]
+        output: PathBuf,
+        #[arg(long, default_value = "iso")]
+        view: String,
+    },
     /// Validate a model file
-    Validate { model: PathBuf, #[arg(long)] json: bool, #[arg(long)] strict: bool },
+    Validate {
+        model: PathBuf,
+        #[arg(long)]
+        json: bool,
+        #[arg(long)]
+        strict: bool,
+    },
     /// Chamfer edges of all parts in the scene
-    Chamfer { #[arg(long)] distance: f64, #[arg(long, default_value = "30")] angle: f64 },
+    Chamfer {
+        #[arg(long)]
+        distance: f64,
+        #[arg(long, default_value = "30")]
+        angle: f64,
+    },
     /// Bevel (fillet) edges of all parts in the scene
-    Bevel { #[arg(long)] radius: f64, #[arg(long, default_value = "30")] angle: f64, #[arg(long, default_value = "3")] segments: usize },
+    Bevel {
+        #[arg(long)]
+        radius: f64,
+        #[arg(long, default_value = "30")]
+        angle: f64,
+        #[arg(long, default_value = "3")]
+        segments: usize,
+    },
     /// Shell / solidify all parts in the scene
-    Shell { #[arg(long)] thickness: f64 },
+    Shell {
+        #[arg(long)]
+        thickness: f64,
+    },
     /// Catmull-Clark subdivision all parts in the scene
-    Subdivide { #[arg(long, default_value = "1")] iterations: usize },
+    Subdivide {
+        #[arg(long, default_value = "1")]
+        iterations: usize,
+    },
     /// Start HTTP server
-    Serve { #[arg(long, default_value = "8080")] port: u16 },
+    Serve {
+        #[arg(long, default_value = "8080")]
+        port: u16,
+    },
 }
 
 fn main() {
@@ -129,8 +213,15 @@ fn main() {
 fn run(cli: Cli) -> Result<i32> {
     match cli.command {
         Commands::Create { name, backend, dir } => cmd_create(&name, &backend, dir.as_deref()),
-        Commands::Add { primitive, name, size, at, radius, height, color } =>
-            cmd_add(&primitive, &name, size, at, radius, height, color),
+        Commands::Add {
+            primitive,
+            name,
+            size,
+            at,
+            radius,
+            height,
+            color,
+        } => cmd_add(&primitive, &name, size, at, radius, height, color),
         Commands::Subtract { target, tool } => cmd_boolean(&target, &tool, "subtract"),
         Commands::Union { target, tool } => cmd_boolean(&target, &tool, "union"),
         Commands::Intersect { target, tool } => cmd_boolean(&target, &tool, "intersect"),
@@ -142,17 +233,40 @@ fn run(cli: Cli) -> Result<i32> {
         Commands::Color { part, color } => cmd_color(&part, &color),
         Commands::List { json } => cmd_list(json),
         Commands::Info { part, json } => cmd_info(&part, json),
-        Commands::Screenshot { output, view, only, hide, ssao } => cmd_screenshot(&output, &view, only, hide, ssao),
+        Commands::Screenshot {
+            output,
+            view,
+            only,
+            hide,
+            ssao,
+        } => cmd_screenshot(&output, &view, only, hide, ssao),
         Commands::Views { output, ssao } => cmd_views(&output, ssao),
         Commands::Check { json, strict } => cmd_check(json, strict),
-        Commands::Export { output, format, fused, per_part } => cmd_export(&output, format, fused, per_part),
+        Commands::Export {
+            output,
+            format,
+            fused,
+            per_part,
+        } => cmd_export(&output, format, fused, per_part),
         Commands::Undo => cmd_undo(),
         Commands::Redo => cmd_redo(),
         Commands::History => cmd_history(),
-        Commands::Render { model, output, view } => cmd_render(&model, &output, &view),
-        Commands::Validate { model, json, strict } => cmd_validate_file(&model, json, strict),
+        Commands::Render {
+            model,
+            output,
+            view,
+        } => cmd_render(&model, &output, &view),
+        Commands::Validate {
+            model,
+            json,
+            strict,
+        } => cmd_validate_file(&model, json, strict),
         Commands::Chamfer { distance, angle } => cmd_chamfer(distance, angle),
-        Commands::Bevel { radius, angle, segments } => cmd_bevel(radius, angle, segments),
+        Commands::Bevel {
+            radius,
+            angle,
+            segments,
+        } => cmd_bevel(radius, angle, segments),
         Commands::Shell { thickness } => cmd_shell(thickness),
         Commands::Subdivide { iterations } => cmd_subdivide(iterations),
         Commands::Serve { port } => cmd_serve(port),
@@ -197,8 +311,15 @@ fn cmd_create(name: &str, backend: &str, dir: Option<&Path>) -> Result<i32> {
     Ok(0)
 }
 
-fn cmd_add(primitive: &str, name: &str, size: Option<Vec<f64>>, at: Option<Vec<f64>>,
-          radius: Option<f64>, height: Option<f64>, color: Option<String>) -> Result<i32> {
+fn cmd_add(
+    primitive: &str,
+    name: &str,
+    size: Option<Vec<f64>>,
+    at: Option<Vec<f64>>,
+    radius: Option<f64>,
+    height: Option<f64>,
+    color: Option<String>,
+) -> Result<i32> {
     let (mut scene, path) = load_scene()?;
 
     let params = serde_json::json!({
@@ -223,9 +344,18 @@ fn cmd_add(primitive: &str, name: &str, size: Option<Vec<f64>>, at: Option<Vec<f
 fn cmd_boolean(target: &str, tool: &str, op: &str) -> Result<i32> {
     let (mut scene, path) = load_scene()?;
     let operation = match op {
-        "subtract" => Operation::Subtract { target: target.to_string(), tool: tool.to_string() },
-        "union" => Operation::Union { target: target.to_string(), tool: tool.to_string() },
-        "intersect" => Operation::Intersect { target: target.to_string(), tool: tool.to_string() },
+        "subtract" => Operation::Subtract {
+            target: target.to_string(),
+            tool: tool.to_string(),
+        },
+        "union" => Operation::Union {
+            target: target.to_string(),
+            tool: tool.to_string(),
+        },
+        "intersect" => Operation::Intersect {
+            target: target.to_string(),
+            tool: tool.to_string(),
+        },
         _ => return Err(KynixError::other("unknown boolean operation")),
     };
     scene.apply(operation);
@@ -239,7 +369,10 @@ fn cmd_move(part: &str, by: &[f64]) -> Result<i32> {
         return Err(KynixError::InvalidTranslateOffset(by.to_vec()));
     }
     let (mut scene, path) = load_scene()?;
-    scene.apply(Operation::Move { name: part.to_string(), by: [by[0], by[1], by[2]] });
+    scene.apply(Operation::Move {
+        name: part.to_string(),
+        by: [by[0], by[1], by[2]],
+    });
     scene.save(&path)?;
     println!("moved {}", part);
     Ok(0)
@@ -247,7 +380,12 @@ fn cmd_move(part: &str, by: &[f64]) -> Result<i32> {
 
 fn cmd_rotate(part: &str, axis: &str, deg: f64) -> Result<i32> {
     let (mut scene, path) = load_scene()?;
-    scene.apply(Operation::Rotate { name: part.to_string(), deg, axis: Some(axis.to_string()), pivot: None });
+    scene.apply(Operation::Rotate {
+        name: part.to_string(),
+        deg,
+        axis: Some(axis.to_string()),
+        pivot: None,
+    });
     scene.save(&path)?;
     println!("rotated {} {} deg about {}", part, deg, axis);
     Ok(0)
@@ -258,7 +396,11 @@ fn cmd_scale(part: &str, factor: f64) -> Result<i32> {
         return Err(KynixError::InvalidScaleFactor(factor));
     }
     let (mut scene, path) = load_scene()?;
-    scene.apply(Operation::Scale { name: part.to_string(), factor, pivot: None });
+    scene.apply(Operation::Scale {
+        name: part.to_string(),
+        factor,
+        pivot: None,
+    });
     scene.save(&path)?;
     println!("scaled {} by {}", part, factor);
     Ok(0)
@@ -266,7 +408,9 @@ fn cmd_scale(part: &str, factor: f64) -> Result<i32> {
 
 fn cmd_delete(name: &str) -> Result<i32> {
     let (mut scene, path) = load_scene()?;
-    scene.apply(Operation::Delete { name: name.to_string() });
+    scene.apply(Operation::Delete {
+        name: name.to_string(),
+    });
     scene.save(&path)?;
     println!("deleted {}", name);
     Ok(0)
@@ -274,7 +418,10 @@ fn cmd_delete(name: &str) -> Result<i32> {
 
 fn cmd_rename(old: &str, new: &str) -> Result<i32> {
     let (mut scene, path) = load_scene()?;
-    scene.apply(Operation::Rename { old: old.to_string(), new: new.to_string() });
+    scene.apply(Operation::Rename {
+        old: old.to_string(),
+        new: new.to_string(),
+    });
     scene.save(&path)?;
     println!("renamed {} -> {}", old, new);
     Ok(0)
@@ -282,7 +429,10 @@ fn cmd_rename(old: &str, new: &str) -> Result<i32> {
 
 fn cmd_color(part: &str, color: &str) -> Result<i32> {
     let (mut scene, path) = load_scene()?;
-    scene.apply(Operation::Color { name: part.to_string(), color: Some(color.to_string()) });
+    scene.apply(Operation::Color {
+        name: part.to_string(),
+        color: Some(color.to_string()),
+    });
     scene.save(&path)?;
     println!("colored {} {}", part, color);
     Ok(0)
@@ -326,7 +476,13 @@ fn cmd_info(part: &str, json: bool) -> Result<i32> {
     Ok(0)
 }
 
-fn cmd_screenshot(output: &Path, view: &str, _only: Option<String>, _hide: Option<String>, ssao: bool) -> Result<i32> {
+fn cmd_screenshot(
+    output: &Path,
+    view: &str,
+    _only: Option<String>,
+    _hide: Option<String>,
+    ssao: bool,
+) -> Result<i32> {
     let (scene, _) = load_scene()?;
     // Build meshes from scene and render
     let meshes = build_scene_meshes(&scene)?;
@@ -334,16 +490,24 @@ fn cmd_screenshot(output: &Path, view: &str, _only: Option<String>, _hide: Optio
         return Err(KynixError::NothingToRender);
     }
 
-    use kynix3d_core::rasterizer::{self, RenderMesh, Camera};
+    use kynix3d_core::rasterizer::{self, Camera, RenderMesh};
 
-    let rmeshes: Vec<RenderMesh> = meshes.iter().map(|(name, m)| {
-        RenderMesh::from_mesh(m, Vec3::new(100.0, 150.0, 200.0))
-    }).collect();
+    let rmeshes: Vec<RenderMesh> = meshes
+        .iter()
+        .map(|(name, m)| RenderMesh::from_mesh(m, Vec3::new(100.0, 150.0, 200.0)))
+        .collect();
 
     let camera = Camera::default();
     let mut img = rasterizer::render_scene(
-        &rmeshes, 800, 600, &camera, 2,
-        Vec3::new(255.0, 255.0, 255.0), true, true, false,
+        &rmeshes,
+        800,
+        600,
+        &camera,
+        2,
+        Vec3::new(255.0, 255.0, 255.0),
+        true,
+        true,
+        false,
     )?;
 
     // Apply SSAO if requested
@@ -363,21 +527,30 @@ fn cmd_screenshot(output: &Path, view: &str, _only: Option<String>, _hide: Optio
 
 fn cmd_views(output: &Path, ssao: bool) -> Result<i32> {
     let (scene, _) = load_scene()?;
-    let meshes = build_scene_meshes(&scene)?;
+    let meshes = scene.build_meshes()?;
     if meshes.is_empty() {
         return Err(KynixError::NothingToRender);
     }
 
-    use kynix3d_core::rasterizer::{self, RenderMesh, Camera};
+    use kynix3d_core::rasterizer::{self, Camera, RenderMesh};
 
-    let rmeshes: Vec<RenderMesh> = meshes.iter().map(|(name, m)| {
-        RenderMesh::from_mesh(m, Vec3::new(100.0, 150.0, 200.0))
-    }).collect();
+    let rmeshes: Vec<RenderMesh> = meshes
+        .iter()
+        .map(|(name, m)| RenderMesh::from_mesh(m, Vec3::new(100.0, 150.0, 200.0)))
+        .collect();
 
     let camera = Camera::default();
     let img = rasterizer::contact_sheet(
-        &rmeshes, 1200, 900, &camera, 2,
-        Vec3::new(255.0, 255.0, 255.0), true, true, false, ssao,
+        &rmeshes,
+        1200,
+        900,
+        &camera,
+        2,
+        Vec3::new(255.0, 255.0, 255.0),
+        true,
+        true,
+        false,
+        ssao,
     )?;
 
     let img_buffer = image::RgbaImage::from_raw(img.width, img.height, img.pixels.clone())
@@ -389,7 +562,7 @@ fn cmd_views(output: &Path, ssao: bool) -> Result<i32> {
 
 fn cmd_check(json: bool, strict: bool) -> Result<i32> {
     let (scene, _) = load_scene()?;
-    let meshes = build_scene_meshes(&scene)?;
+    let meshes = scene.build_meshes()?;
     let mesh_list: Vec<(String, Mesh)> = meshes.into_iter().collect();
     let report = validate::validate_model(&scene.name, &mesh_list, strict);
 
@@ -398,61 +571,64 @@ fn cmd_check(json: bool, strict: bool) -> Result<i32> {
     } else {
         println!("ok: {}", report.ok);
         for issue in &report.issues {
-            println!("[{}] {}: {}", issue.level, issue.part.as_deref().unwrap_or("scene"), issue.message);
+            println!(
+                "[{}] {}: {}",
+                issue.level,
+                issue.part.as_deref().unwrap_or("scene"),
+                issue.message
+            );
         }
     }
     Ok(if report.ok { 0 } else { 1 })
 }
 
 fn cmd_chamfer(distance: f64, angle: f64) -> Result<i32> {
-    let (scene, _) = load_scene()?;
-    let meshes = build_scene_meshes(&scene)?;
-    for (name, mesh) in &meshes {
-        let modified = kynix3d_core::modify::chamfer(mesh, distance, angle)?;
-        println!("chamfered {}: {} faces, {} verts", name, modified.face_count(), modified.vertex_count());
-    }
+    let (mut scene, path) = load_scene()?;
+    scene.apply(Operation::Chamfer { distance, angle });
+    scene.save(&path)?;
+    println!("chamfered {} parts", scene.parts.len());
     Ok(0)
 }
 
 fn cmd_bevel(radius: f64, angle: f64, segments: usize) -> Result<i32> {
-    let (scene, _) = load_scene()?;
-    let meshes = build_scene_meshes(&scene)?;
-    for (name, mesh) in &meshes {
-        let modified = kynix3d_core::modify::bevel(mesh, radius, angle, segments)?;
-        println!("beveled {}: {} faces, {} verts", name, modified.face_count(), modified.vertex_count());
-    }
+    let (mut scene, path) = load_scene()?;
+    scene.apply(Operation::Bevel {
+        radius,
+        angle,
+        segments,
+    });
+    scene.save(&path)?;
+    println!("beveled {} parts", scene.parts.len());
     Ok(0)
 }
 
 fn cmd_shell(thickness: f64) -> Result<i32> {
-    let (scene, _) = load_scene()?;
-    let meshes = build_scene_meshes(&scene)?;
-    for (name, mesh) in &meshes {
-        let modified = kynix3d_core::modify::shell(mesh, thickness)?;
-        println!("shelled {}: {} faces, {} verts", name, modified.face_count(), modified.vertex_count());
-    }
+    let (mut scene, path) = load_scene()?;
+    scene.apply(Operation::Shell { thickness });
+    scene.save(&path)?;
+    println!("shelled {} parts", scene.parts.len());
     Ok(0)
 }
 
 fn cmd_subdivide(iterations: usize) -> Result<i32> {
-    let (scene, _) = load_scene()?;
-    let meshes = build_scene_meshes(&scene)?;
-    for (name, mesh) in &meshes {
-        let modified = kynix3d_core::modify::subdivide_catmull_clark(mesh, iterations)?;
-        println!("subdivided {}: {} faces, {} verts", name, modified.face_count(), modified.vertex_count());
-    }
+    let (mut scene, path) = load_scene()?;
+    scene.apply(Operation::Subdivide { iterations });
+    scene.save(&path)?;
+    println!("subdivided {} parts", scene.parts.len());
     Ok(0)
 }
 
 fn cmd_export(output: &Path, format: Option<String>, fused: bool, _per_part: bool) -> Result<i32> {
     let (scene, _) = load_scene()?;
-    let meshes = build_scene_meshes(&scene)?;
+    let meshes = scene.build_meshes()?;
     let mesh_list: Vec<(String, Mesh)> = meshes.into_iter().collect();
 
     let fmt = if let Some(f) = format {
         Format::from_str(&f).ok_or_else(|| KynixError::other(format!("unknown format: {}", f)))?
     } else {
-        Format::from_path(output).ok_or_else(|| KynixError::other("cannot determine format from extension; use --format"))?
+        Format::from_path(output).ok_or_else(|| {
+            KynixError::other("cannot determine format from extension; use --format")
+        })?
     };
 
     if fused && mesh_list.len() > 1 {
@@ -507,11 +683,19 @@ fn cmd_history() -> Result<i32> {
 fn cmd_render(model: &Path, output: &Path, _view: &str) -> Result<i32> {
     // Load STL or OBJ and render
     let mesh = load_model_file(model)?;
-    let rmesh = kynix3d_core::rasterizer::RenderMesh::from_mesh(&mesh, Vec3::new(100.0, 150.0, 200.0));
+    let rmesh =
+        kynix3d_core::rasterizer::RenderMesh::from_mesh(&mesh, Vec3::new(100.0, 150.0, 200.0));
     let camera = kynix3d_core::rasterizer::Camera::default();
     let img = kynix3d_core::rasterizer::render_scene(
-        &[rmesh], 800, 600, &camera, 2,
-        Vec3::new(255.0, 255.0, 255.0), true, true, false,
+        &[rmesh],
+        800,
+        600,
+        &camera,
+        2,
+        Vec3::new(255.0, 255.0, 255.0),
+        true,
+        true,
+        false,
     )?;
     let img_buffer = image::RgbaImage::from_raw(img.width, img.height, img.pixels.clone())
         .ok_or_else(|| KynixError::other("failed to create image buffer"))?;
@@ -528,7 +712,12 @@ fn cmd_validate_file(model: &Path, json: bool, strict: bool) -> Result<i32> {
     } else {
         println!("ok: {}", report.ok);
         for issue in &report.issues {
-            println!("[{}] {}: {}", issue.level, issue.part.as_deref().unwrap_or("model"), issue.message);
+            println!(
+                "[{}] {}: {}",
+                issue.level,
+                issue.part.as_deref().unwrap_or("model"),
+                issue.message
+            );
         }
     }
     Ok(if report.ok { 0 } else { 1 })
@@ -539,7 +728,10 @@ fn load_model_file(path: &Path) -> Result<Mesh> {
     match ext {
         "stl" => load_stl(path),
         "obj" => load_obj(path),
-        _ => Err(KynixError::other(format!("unsupported model format: {}", ext))),
+        _ => Err(KynixError::other(format!(
+            "unsupported model format: {}",
+            ext
+        ))),
     }
 }
 
@@ -552,17 +744,31 @@ fn load_stl(path: &Path) -> Result<Mesh> {
     let num_triangles = u32::from_le_bytes(data[80..84].try_into().unwrap()) as usize;
     for i in 0..num_triangles {
         let offset = 84 + i * 50;
-        if offset + 50 > data.len() { break; }
+        if offset + 50 > data.len() {
+            break;
+        }
         let mut verts = [[0f32; 3]; 3];
         for v in 0..3 {
             let voff = offset + 12 + v * 12;
-            verts[v][0] = f32::from_le_bytes(data[voff..voff+4].try_into().unwrap());
-            verts[v][1] = f32::from_le_bytes(data[voff+4..voff+8].try_into().unwrap());
-            verts[v][2] = f32::from_le_bytes(data[voff+8..voff+12].try_into().unwrap());
+            verts[v][0] = f32::from_le_bytes(data[voff..voff + 4].try_into().unwrap());
+            verts[v][1] = f32::from_le_bytes(data[voff + 4..voff + 8].try_into().unwrap());
+            verts[v][2] = f32::from_le_bytes(data[voff + 8..voff + 12].try_into().unwrap());
         }
-        let a = mesh.push_vertex(Vec3::new(verts[0][0] as f64, verts[0][1] as f64, verts[0][2] as f64));
-        let b = mesh.push_vertex(Vec3::new(verts[1][0] as f64, verts[1][1] as f64, verts[1][2] as f64));
-        let c = mesh.push_vertex(Vec3::new(verts[2][0] as f64, verts[2][1] as f64, verts[2][2] as f64));
+        let a = mesh.push_vertex(Vec3::new(
+            verts[0][0] as f64,
+            verts[0][1] as f64,
+            verts[0][2] as f64,
+        ));
+        let b = mesh.push_vertex(Vec3::new(
+            verts[1][0] as f64,
+            verts[1][1] as f64,
+            verts[1][2] as f64,
+        ));
+        let c = mesh.push_vertex(Vec3::new(
+            verts[2][0] as f64,
+            verts[2][1] as f64,
+            verts[2][2] as f64,
+        ));
         mesh.push_face(a, b, c);
     }
     mesh.fix_normals();
@@ -575,7 +781,9 @@ fn load_obj(path: &Path) -> Result<Mesh> {
     let mut vertices: Vec<Vec3> = Vec::new();
     for line in content.lines() {
         let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.is_empty() { continue; }
+        if parts.is_empty() {
+            continue;
+        }
         match parts[0] {
             "v" if parts.len() >= 4 => {
                 vertices.push(Vec3::new(
@@ -608,19 +816,11 @@ fn load_obj(path: &Path) -> Result<Mesh> {
 }
 
 fn build_scene_meshes(scene: &Scene) -> Result<Vec<(String, Mesh)>> {
-    let mut meshes = Vec::new();
-    for name in scene.part_names() {
-        let pd = &scene.parts[&name];
-        let params: serde_json::Value = pd.params.clone();
-        let prim = pd.primitive.clone();
-        let mesh = build_primitive_from_scene(&prim, &params)?;
-        meshes.push((name, mesh));
-    }
-    Ok(meshes)
+    scene.build_meshes()
 }
 
 fn build_primitive_from_scene(primitive: &str, params: &serde_json::Value) -> Result<Mesh> {
-    use kynix3d_core::primitives::{PrimitiveParams, Primitive};
+    use kynix3d_core::primitives::{Primitive, PrimitiveParams};
 
     let prim = match primitive {
         "cube" | "box" => Primitive::Box,
@@ -632,11 +832,20 @@ fn build_primitive_from_scene(primitive: &str, params: &serde_json::Value) -> Re
         "pipe" => Primitive::Pipe,
         "polygon" | "extrude_polygon" => Primitive::ExtrudePolygon,
         "revolve" => Primitive::Revolve,
-        _ => return Err(KynixError::UnknownPrimitive { primitive: primitive.to_string() }),
+        _ => {
+            return Err(KynixError::UnknownPrimitive {
+                primitive: primitive.to_string(),
+            })
+        }
     };
 
-    let size = params.get("size").and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok());
-    let at = params.get("at").and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok()).map(Vec3::from);
+    let size = params
+        .get("size")
+        .and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok());
+    let at = params
+        .get("at")
+        .and_then(|v| serde_json::from_value::<[f64; 3]>(v.clone()).ok())
+        .map(Vec3::from);
     let radius = params.get("radius").and_then(|v| v.as_f64());
     let height = params.get("height").and_then(|v| v.as_f64());
     let radius_bottom = params.get("radius_bottom").and_then(|v| v.as_f64());
@@ -645,13 +854,23 @@ fn build_primitive_from_scene(primitive: &str, params: &serde_json::Value) -> Re
     let minor_radius = params.get("minor_radius").and_then(|v| v.as_f64());
     let outer_radius = params.get("outer_radius").and_then(|v| v.as_f64());
     let inner_radius = params.get("inner_radius").and_then(|v| v.as_f64());
-    let segments = params.get("segments").and_then(|v| v.as_u64()).map(|v| v as usize);
-    let subdivisions = params.get("subdivisions").and_then(|v| v.as_u64()).map(|v| v as u32);
+    let segments = params
+        .get("segments")
+        .and_then(|v| v.as_u64())
+        .map(|v| v as usize);
+    let subdivisions = params
+        .get("subdivisions")
+        .and_then(|v| v.as_u64())
+        .map(|v| v as u32);
     let length = params.get("length").and_then(|v| v.as_f64());
     let width = params.get("width").and_then(|v| v.as_f64());
-    let points = params.get("points").and_then(|v| serde_json::from_value::<Vec<[f64; 2]>>(v.clone()).ok());
+    let points = params
+        .get("points")
+        .and_then(|v| serde_json::from_value::<Vec<[f64; 2]>>(v.clone()).ok());
     let angle = params.get("angle").and_then(|v| v.as_f64());
-    let axis = params.get("axis").and_then(|v| v.as_str().map(|s| s.to_string()));
+    let axis = params
+        .get("axis")
+        .and_then(|v| v.as_str().map(|s| s.to_string()));
 
     let pp = PrimitiveParams {
         primitive: prim,
@@ -681,6 +900,10 @@ fn cmd_serve(port: u16) -> Result<i32> {
     let addr = format!("127.0.0.1:{}", port);
     println!("Starting Kynix3D HTTP server on http://{}", addr);
     std::process::Command::new("kynix3d-http")
+        .arg("--port")
+        .arg(port.to_string())
+        .arg("--scene")
+        .arg(find_scene().unwrap_or_else(|_| PathBuf::from(SCENE_FILE)))
         .spawn()
         .map_err(|e| KynixError::other(format!("failed to start kynix3d-http: {}", e)))?;
     println!("HTTP server started on http://{}", addr);

@@ -2,11 +2,12 @@
 //! extrude_polygon, revolve. All return a `Mesh` centered at the origin
 //! (or at `at`), using double precision millimetres.
 
-use crate::math::{Axis, Vec3};
-use crate::mesh::{box_mesh, cone_mesh, cylinder_mesh, extrude_polygon_mesh,
-                  pipe_mesh, revolve_mesh, sphere_mesh, torus_mesh, wedge_mesh,
-                  Mesh};
 use crate::errors::{KynixError, Result};
+use crate::math::{Axis, Vec3};
+use crate::mesh::{
+    box_mesh, cone_mesh, cylinder_mesh, extrude_polygon_mesh, pipe_mesh, revolve_mesh, sphere_mesh,
+    torus_mesh, wedge_mesh, Mesh,
+};
 
 /// Primitive kind, for scene operation-log serialization.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -106,7 +107,9 @@ impl PrimitiveParams {
             }
             Primitive::Cone => {
                 let rb = self.radius_bottom.unwrap_or(0.0);
-                let rt = self.radius_top.ok_or_else(|| KynixError::InvalidDimensions)?;
+                let rt = self
+                    .radius_top
+                    .ok_or_else(|| KynixError::InvalidDimensions)?;
                 let h = self.height.ok_or_else(|| KynixError::InvalidDimensions)?;
                 if h <= 0.0 || rb < 0.0 || rt < 0.0 || (rb == 0.0 && rt == 0.0) {
                     return Err(KynixError::InvalidDimensions);
@@ -130,8 +133,12 @@ impl PrimitiveParams {
                 Ok(m)
             }
             Primitive::Torus => {
-                let R = self.major_radius.ok_or_else(|| KynixError::InvalidDimensions)?;
-                let r = self.minor_radius.ok_or_else(|| KynixError::InvalidDimensions)?;
+                let R = self
+                    .major_radius
+                    .ok_or_else(|| KynixError::InvalidDimensions)?;
+                let r = self
+                    .minor_radius
+                    .ok_or_else(|| KynixError::InvalidDimensions)?;
                 if R <= 0.0 || r <= 0.0 {
                     return Err(KynixError::InvalidDimensions);
                 }
@@ -159,7 +166,9 @@ impl PrimitiveParams {
                 Ok(m)
             }
             Primitive::Pipe => {
-                let R = self.outer_radius.ok_or_else(|| KynixError::InvalidDimensions)?;
+                let R = self
+                    .outer_radius
+                    .ok_or_else(|| KynixError::InvalidDimensions)?;
                 let r = self.inner_radius.unwrap_or(0.0);
                 let h = self.height.ok_or_else(|| KynixError::InvalidDimensions)?;
                 if R <= 0.0 || h <= 0.0 || !(0.0 <= r && r < R) {
@@ -184,7 +193,9 @@ impl PrimitiveParams {
                 Ok(m)
             }
             Primitive::ExtrudePolygon => {
-                let pts = self.points.as_ref()
+                let pts = self
+                    .points
+                    .as_ref()
                     .ok_or_else(|| KynixError::PolygonNeedsThreePoints)?;
                 let h = self.height.ok_or_else(|| KynixError::InvalidDimensions)?;
                 if h <= 0.0 {
@@ -199,7 +210,9 @@ impl PrimitiveParams {
                 Ok(m)
             }
             Primitive::Revolve => {
-                let pts = self.points.as_ref()
+                let pts = self
+                    .points
+                    .as_ref()
                     .ok_or_else(|| KynixError::RevolveNeedsThreePoints)?;
                 let angle = self.angle.unwrap_or(360.0);
                 let segs = self.segments.unwrap_or(64);

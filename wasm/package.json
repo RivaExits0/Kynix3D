@@ -1,0 +1,15 @@
+{
+  "name": "kynix3d-wasm",
+  "version": "0.3.0",
+  "description": "Kynix3D mesh primitives and JSON export bindings for browsers and Node.js",
+  "type": "module",
+  "files": ["pkg"],
+  "scripts": {
+    "build": "wasm-pack build --target bundler --release",
+    "build:web": "wasm-pack build --target web --release",
+    "build:node": "wasm-pack build --target nodejs --release",
+    "test": "wasm-pack test --headless --chrome"
+  },
+  "keywords": [" wasm", "3d", "mesh", "cad"],
+  "license": "MIT"
+}

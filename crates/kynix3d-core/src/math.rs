@@ -2,7 +2,7 @@
 //! Manual double-precision linear algebra to avoid nalgebra API friction.
 
 use crate::errors::{KynixError, Result};
-use std::ops::{Add, Sub, Mul, Div, Index, IndexMut};
+use std::ops::{Add, Div, Index, IndexMut, Mul, Sub};
 
 /// A 3D point/vector in millimetres.
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -156,10 +156,10 @@ impl Mat4 {
         let y = a.y;
         let z = a.z;
         Self([
-            [t * x * x + c,     t * x * y - s * z, t * x * z + s * y, 0.0],
-            [t * y * x + s * z, t * y * y + c,     t * y * z - s * x, 0.0],
-            [t * z * x - s * y, t * z * y + s * x, t * z * z + c,     0.0],
-            [0.0,               0.0,               0.0,               1.0],
+            [t * x * x + c, t * x * y - s * z, t * x * z + s * y, 0.0],
+            [t * y * x + s * z, t * y * y + c, t * y * z - s * x, 0.0],
+            [t * z * x - s * y, t * z * y + s * x, t * z * z + c, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
         ])
     }
 
@@ -195,8 +195,18 @@ impl Mat4 {
 
     pub fn orthographic(left: f64, right: f64, bottom: f64, top: f64, near: f64, far: f64) -> Self {
         Self([
-            [2.0 / (right - left), 0.0, 0.0, -(right + left) / (right - left)],
-            [0.0, 2.0 / (top - bottom), 0.0, -(top + bottom) / (top - bottom)],
+            [
+                2.0 / (right - left),
+                0.0,
+                0.0,
+                -(right + left) / (right - left),
+            ],
+            [
+                0.0,
+                2.0 / (top - bottom),
+                0.0,
+                -(top + bottom) / (top - bottom),
+            ],
             [0.0, 0.0, -2.0 / (far - near), -(far + near) / (far - near)],
             [0.0, 0.0, 0.0, 1.0],
         ])
@@ -239,7 +249,8 @@ impl Mul for Mat4 {
         let mut result = [[0.0; 4]; 4];
         for i in 0..4 {
             for j in 0..4 {
-                result[i][j] = a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j] + a[i][3] * b[3][j];
+                result[i][j] =
+                    a[i][0] * b[0][j] + a[i][1] * b[1][j] + a[i][2] * b[2][j] + a[i][3] * b[3][j];
             }
         }
         Self(result)
@@ -249,7 +260,9 @@ impl Mul for Mat4 {
 /// Axis for rotations.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Axis {
-    X, Y, Z,
+    X,
+    Y,
+    Z,
     Custom(Vec3),
 }
 
@@ -259,7 +272,9 @@ impl Axis {
             "X" => Ok(Axis::X),
             "Y" => Ok(Axis::Y),
             "Z" => Ok(Axis::Z),
-            _ => Err(KynixError::UnknownAxis { axis: s.to_string() }),
+            _ => Err(KynixError::UnknownAxis {
+                axis: s.to_string(),
+            }),
         }
     }
 

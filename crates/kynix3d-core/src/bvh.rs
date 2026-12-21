@@ -15,24 +15,41 @@ pub struct Aabb {
 
 impl Aabb {
     pub fn empty() -> Self {
-        Self { min: Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY), max: Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY) }
+        Self {
+            min: Vec3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY),
+            max: Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
+        }
     }
 
     pub fn from_points(points: &[Vec3]) -> Option<Self> {
-        if points.is_empty() { return None; }
+        if points.is_empty() {
+            return None;
+        }
         let mut min = points[0];
         let mut max = points[0];
         for p in points {
-            min.x = min.x.min(p.x); min.y = min.y.min(p.y); min.z = min.z.min(p.z);
-            max.x = max.x.max(p.x); max.y = max.y.max(p.y); max.z = max.z.max(p.z);
+            min.x = min.x.min(p.x);
+            min.y = min.y.min(p.y);
+            min.z = min.z.min(p.z);
+            max.x = max.x.max(p.x);
+            max.y = max.y.max(p.y);
+            max.z = max.z.max(p.z);
         }
         Some(Self { min, max })
     }
 
     pub fn union(&self, other: &Aabb) -> Aabb {
         Aabb {
-            min: Vec3::new(self.min.x.min(other.min.x), self.min.y.min(other.min.y), self.min.z.min(other.min.z)),
-            max: Vec3::new(self.max.x.max(other.max.x), self.max.y.max(other.max.y), self.max.z.max(other.max.z)),
+            min: Vec3::new(
+                self.min.x.min(other.min.x),
+                self.min.y.min(other.min.y),
+                self.min.z.min(other.min.z),
+            ),
+            max: Vec3::new(
+                self.max.x.max(other.max.x),
+                self.max.y.max(other.max.y),
+                self.max.z.max(other.max.z),
+            ),
         }
     }
 
@@ -46,9 +63,12 @@ impl Aabb {
 
     /// Check if a point is inside (with epsilon margin).
     pub fn contains(&self, p: Vec3, eps: f64) -> bool {
-        p.x >= self.min.x - eps && p.x <= self.max.x + eps &&
-        p.y >= self.min.y - eps && p.y <= self.max.y + eps &&
-        p.z >= self.min.z - eps && p.z <= self.max.z + eps
+        p.x >= self.min.x - eps
+            && p.x <= self.max.x + eps
+            && p.y >= self.min.y - eps
+            && p.y <= self.max.y + eps
+            && p.z >= self.min.z - eps
+            && p.z <= self.max.z + eps
     }
 
     /// Distance from point to box (0 if inside).
@@ -56,7 +76,7 @@ impl Aabb {
         let dx = (self.min.x - p.x).max(0.0).max(p.x - self.max.x);
         let dy = (self.min.y - p.y).max(0.0).max(p.y - self.max.y);
         let dz = (self.min.z - p.z).max(0.0).max(p.z - self.max.z);
-        (dx*dx + dy*dy + dz*dz).sqrt()
+        (dx * dx + dy * dy + dz * dz).sqrt()
     }
 
     /// Surface area heuristic cost.
@@ -69,8 +89,16 @@ impl Aabb {
 /// A BVH node.
 #[derive(Debug, Clone)]
 enum BvhNode {
-    Leaf { aabb: Aabb, tri_indices: Vec<usize> },
-    Internal { aabb: Aabb, left: Box<BvhNode>, right: Box<BvhNode>, axis: usize },
+    Leaf {
+        aabb: Aabb,
+        tri_indices: Vec<usize>,
+    },
+    Internal {
+        aabb: Aabb,
+        left: Box<BvhNode>,
+        right: Box<BvhNode>,
+        axis: usize,
+    },
 }
 
 /// BVH over a mesh's triangles.
@@ -81,20 +109,39 @@ pub struct Bvh {
 
 impl Bvh {
     pub fn build(mesh: &Mesh) -> Self {
-        let triangles: Vec<(Vec3, Vec3, Vec3)> = mesh.faces.iter().map(|f| {
-            (mesh.vertices[f.a as usize], mesh.vertices[f.b as usize], mesh.vertices[f.c as usize])
-        }).collect();
+        let triangles: Vec<(Vec3, Vec3, Vec3)> = mesh
+            .faces
+            .iter()
+            .map(|f| {
+                (
+                    mesh.vertices[f.a as usize],
+                    mesh.vertices[f.b as usize],
+                    mesh.vertices[f.c as usize],
+                )
+            })
+            .collect();
         let mut indices: Vec<usize> = (0..triangles.len()).collect();
-        let root = if triangles.is_empty() { None } else { Some(Self::build_rec(&triangles, &mut indices)) };
+        let root = if triangles.is_empty() {
+            None
+        } else {
+            Some(Self::build_rec(&triangles, &mut indices))
+        };
         Self { root, triangles }
     }
 
     fn build_rec(tris: &[(Vec3, Vec3, Vec3)], indices: &mut Vec<usize>) -> BvhNode {
         if indices.len() <= 4 {
-            let aabb = Aabb::from_points(&indices.iter().map(|&i| {
-                let t = &tris[i];
-                vec![t.0, t.1, t.2]
-            }).flatten().collect::<Vec<_>>()).unwrap_or(Aabb::empty());
+            let aabb = Aabb::from_points(
+                &indices
+                    .iter()
+                    .map(|&i| {
+                        let t = &tris[i];
+                        vec![t.0, t.1, t.2]
+                    })
+                    .flatten()
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap_or(Aabb::empty());
             let tri_indices = std::mem::take(indices);
             BvhNode::Leaf { aabb, tri_indices }
         } else {
@@ -104,11 +151,21 @@ impl Bvh {
             for &i in indices.iter() {
                 let t = &tris[i];
                 let c = (t.0 + t.1 + t.2) / 3.0;
-                cmin.x = cmin.x.min(c.x); cmin.y = cmin.y.min(c.y); cmin.z = cmin.z.min(c.z);
-                cmax.x = cmax.x.max(c.x); cmax.y = cmax.y.max(c.y); cmax.z = cmax.z.max(c.z);
+                cmin.x = cmin.x.min(c.x);
+                cmin.y = cmin.y.min(c.y);
+                cmin.z = cmin.z.min(c.z);
+                cmax.x = cmax.x.max(c.x);
+                cmax.y = cmax.y.max(c.y);
+                cmax.z = cmax.z.max(c.z);
             }
             let size = cmax - cmin;
-            let axis = if size.x >= size.y && size.x >= size.z { 0 } else if size.y >= size.z { 1 } else { 2 };
+            let axis = if size.x >= size.y && size.x >= size.z {
+                0
+            } else if size.y >= size.z {
+                1
+            } else {
+                2
+            };
             let mid_val = (cmin[axis] + cmax[axis]) * 0.5;
 
             indices.sort_by(|&a, &b| {
@@ -126,7 +183,12 @@ impl Bvh {
             let laabb = aabb_of_node(&left_child);
             let raabb = aabb_of_node(&right_child);
             let aabb = laabb.union(&raabb);
-            BvhNode::Internal { aabb, left: Box::new(left_child), right: Box::new(right_child), axis }
+            BvhNode::Internal {
+                aabb,
+                left: Box::new(left_child),
+                right: Box::new(right_child),
+                axis,
+            }
         }
     }
 
@@ -139,10 +201,18 @@ impl Bvh {
         result
     }
 
-    fn triangles_near_point_rec(&self, node: &BvhNode, p: Vec3, max_dist: f64, out: &mut Vec<usize>) {
+    fn triangles_near_point_rec(
+        &self,
+        node: &BvhNode,
+        p: Vec3,
+        max_dist: f64,
+        out: &mut Vec<usize>,
+    ) {
         match node {
             BvhNode::Leaf { aabb, tri_indices } => {
-                if aabb.distance_to_point(p) > max_dist { return; }
+                if aabb.distance_to_point(p) > max_dist {
+                    return;
+                }
                 for &ti in tri_indices {
                     let t = &self.triangles[ti];
                     // Point-to-triangle approximate distance: min distance to vertices + plane check
@@ -154,8 +224,12 @@ impl Bvh {
                     }
                 }
             }
-            BvhNode::Internal { aabb, left, right, .. } => {
-                if aabb.distance_to_point(p) > max_dist { return; }
+            BvhNode::Internal {
+                aabb, left, right, ..
+            } => {
+                if aabb.distance_to_point(p) > max_dist {
+                    return;
+                }
                 self.triangles_near_point_rec(left, p, max_dist, out);
                 self.triangles_near_point_rec(right, p, max_dist, out);
             }

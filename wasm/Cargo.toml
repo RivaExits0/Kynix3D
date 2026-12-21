@@ -1,0 +1,14 @@
+[package]
+name = "kynix3d-wasm"
+version = "0.3.0"
+edition = "2021"
+description = "WebAssembly and npm bindings for Kynix3D"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+kynix3d-core = { path = "../crates/kynix3d-core" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+wasm-bindgen = "0.2"

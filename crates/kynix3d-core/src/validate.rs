@@ -1,8 +1,8 @@
 //! Mesh validation: watertight, winding, volume, area, thin-wall checks.
 //! Errors fail validation; warnings only fail with strict mode.
 
-use crate::mesh::Mesh;
 use crate::math::Vec3;
+use crate::mesh::Mesh;
 use serde::{Deserialize, Serialize};
 
 pub const THIN_MM: f64 = 0.8;
@@ -64,15 +64,24 @@ pub fn validate_mesh(name: &str, mesh: &Mesh, strict: bool) -> Vec<Issue> {
             Some("empty result: check primitive dimensions are > 0 and that no boolean cut removed the whole part")));
     }
     if volume <= 1e-9 {
-        issues.push(issue("error", Some(name),
+        issues.push(issue(
+            "error",
+            Some(name),
             "part volume is zero",
-            Some("the part collapsed: check boolean order and primitive dimensions")));
+            Some("the part collapsed: check boolean order and primitive dimensions"),
+        ));
     }
     if let Some(s) = size {
         if s.x <= 0.0 || s.y <= 0.0 || s.z <= 0.0 {
-            issues.push(issue("error", Some(name),
-                &format!("degenerate size [{:.4}, {:.4}, {:.4}]; a dimension is zero", s.x, s.y, s.z),
-                Some("a size dimension is zero/negative — fix the primitive parameters")));
+            issues.push(issue(
+                "error",
+                Some(name),
+                &format!(
+                    "degenerate size [{:.4}, {:.4}, {:.4}]; a dimension is zero",
+                    s.x, s.y, s.z
+                ),
+                Some("a size dimension is zero/negative — fix the primitive parameters"),
+            ));
         }
     }
     if !watertight {
@@ -81,9 +90,12 @@ pub fn validate_mesh(name: &str, mesh: &Mesh, strict: bool) -> Vec<Issue> {
             Some("common cause: a cutter ending flush/coplanar with a face; overshoot cutters past pierced faces by a few mm")));
     }
     if !winding {
-        issues.push(issue("error", Some(name),
+        issues.push(issue(
+            "error",
+            Some(name),
             "part face winding is inconsistent",
-            Some("inverted/inconsistent normals often follow negative scale or mirrored geometry")));
+            Some("inverted/inconsistent normals often follow negative scale or mirrored geometry"),
+        ));
     }
     // Thin feature check
     if let Some(s) = size {
@@ -92,12 +104,21 @@ pub fn validate_mesh(name: &str, mesh: &Mesh, strict: bool) -> Vec<Issue> {
             .filter(|&d| 0.0 < d && d < THIN_MM)
             .collect();
         if !thin.is_empty() {
-            issues.push(issue("warning", Some(name),
-                &format!("thin feature {:?} mm (< {} mm); likely to break when 3D printing",
-                    thin.iter().map(|v| (v * 1000.0).round() / 1000.0).collect::<Vec<_>>(),
-                    THIN_MM),
-                Some(&format!("thicken the {:?} mm dimension(s) of {:?} to at least {} mm",
-                    thin, name, THIN_MM))));
+            issues.push(issue(
+                "warning",
+                Some(name),
+                &format!(
+                    "thin feature {:?} mm (< {} mm); likely to break when 3D printing",
+                    thin.iter()
+                        .map(|v| (v * 1000.0).round() / 1000.0)
+                        .collect::<Vec<_>>(),
+                    THIN_MM
+                ),
+                Some(&format!(
+                    "thicken the {:?} mm dimension(s) of {:?} to at least {} mm",
+                    thin, name, THIN_MM
+                )),
+            ));
         }
     }
     // strict: warnings also fail (caller handles ok flag)
@@ -105,8 +126,7 @@ pub fn validate_mesh(name: &str, mesh: &Mesh, strict: bool) -> Vec<Issue> {
 }
 
 /// Validate an entire model (list of named meshes).
-pub fn validate_model(name: &str, meshes: &[(String, Mesh)],
-                      strict: bool) -> ValidationReport {
+pub fn validate_model(name: &str, meshes: &[(String, Mesh)], strict: bool) -> ValidationReport {
     let mut issues = Vec::new();
     let mut part_reports = Vec::new();
 
@@ -136,12 +156,24 @@ pub fn validate_model(name: &str, meshes: &[(String, Mesh)],
     let mut hi = Vec3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
     for (_, mesh) in meshes {
         if let Some((l, h)) = mesh.bbox() {
-            lo.x = lo.x.min(l.x); lo.y = lo.y.min(l.y); lo.z = lo.z.min(l.z);
-            hi.x = hi.x.max(h.x); hi.y = hi.y.max(h.y); hi.z = hi.z.max(h.z);
+            lo.x = lo.x.min(l.x);
+            lo.y = lo.y.min(l.y);
+            lo.z = lo.z.min(l.z);
+            hi.x = hi.x.max(h.x);
+            hi.y = hi.y.max(h.y);
+            hi.z = hi.z.max(h.z);
         }
     }
-    let bbox_min = if lo.x.is_finite() { [lo.x, lo.y, lo.z] } else { [0.0; 3] };
-    let bbox_max = if hi.x.is_finite() { [hi.x, hi.y, hi.z] } else { [0.0; 3] };
+    let bbox_min = if lo.x.is_finite() {
+        [lo.x, lo.y, lo.z]
+    } else {
+        [0.0; 3]
+    };
+    let bbox_max = if hi.x.is_finite() {
+        [hi.x, hi.y, hi.z]
+    } else {
+        [0.0; 3]
+    };
     let size = [hi.x - lo.x, hi.y - lo.y, hi.z - lo.z];
     let total_volume: f64 = meshes.iter().map(|(_, m)| m.volume()).sum();
 

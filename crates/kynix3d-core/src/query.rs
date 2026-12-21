@@ -1,10 +1,10 @@
 //! Spatial queries: clearance, section, feature extraction.
 //! Modeled after sculta's spatial constraints & feature queries.
 
+use crate::bvh::{Aabb, Bvh};
+use crate::errors::{KynixError, Result};
 use crate::math::Vec3;
 use crate::mesh::Mesh;
-use crate::bvh::{Bvh, Aabb};
-use crate::errors::{KynixError, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -13,8 +13,8 @@ use std::collections::BTreeMap;
 pub struct ClearanceReport {
     pub part_a: String,
     pub part_b: String,
-    pub gap_mm: f64,           // positive = separated, negative = penetrating
-    pub bbox_gap_mm: f64,      // axis-aligned bbox gap
+    pub gap_mm: f64,             // positive = separated, negative = penetrating
+    pub bbox_gap_mm: f64,        // axis-aligned bbox gap
     pub approx_distance_mm: f64, // vertex-to-vertex approx distance
     pub intersecting: bool,
 }
@@ -28,9 +28,17 @@ pub fn clearance(mesh_a: &Mesh, mesh_b: &Mesh) -> Result<ClearanceReport> {
     // Bbox gap per axis
     let mut bbox_gap = 0.0f64;
     for axis in 0..3 {
-        let lo_a = bbox_a.0[axis]; let hi_a = bbox_a.1[axis];
-        let lo_b = bbox_b.0[axis]; let hi_b = bbox_b.1[axis];
-        let axis_gap = if hi_a < lo_b { lo_b - hi_a } else if hi_b < lo_a { lo_a - hi_b } else { 0.0 };
+        let lo_a = bbox_a.0[axis];
+        let hi_a = bbox_a.1[axis];
+        let lo_b = bbox_b.0[axis];
+        let hi_b = bbox_b.1[axis];
+        let axis_gap = if hi_a < lo_b {
+            lo_b - hi_a
+        } else if hi_b < lo_a {
+            lo_a - hi_b
+        } else {
+            0.0
+        };
         bbox_gap = bbox_gap.max(axis_gap);
     }
 
@@ -40,15 +48,19 @@ pub fn clearance(mesh_a: &Mesh, mesh_b: &Mesh) -> Result<ClearanceReport> {
         let near = bvh_b.triangles_near_point(*v, min_dist);
         for &ti in &near {
             if let Some(t) = bvh_b.triangle(ti) {
-                    let d0 = (t.0 - *v).norm();
-                    let d1 = (t.1 - *v).norm();
-                    let d2 = (t.2 - *v).norm();
-                    let d = d0.min(d1).min(d2);
-                    if d < min_dist { min_dist = d; }
+                let d0 = (t.0 - *v).norm();
+                let d1 = (t.1 - *v).norm();
+                let d2 = (t.2 - *v).norm();
+                let d = d0.min(d1).min(d2);
+                if d < min_dist {
+                    min_dist = d;
                 }
             }
+        }
     }
-    if min_dist == f64::INFINITY { min_dist = 0.0; }
+    if min_dist == f64::INFINITY {
+        min_dist = 0.0;
+    }
 
     // Intersecting check: if gap is 0 and volumes overlap heuristically
     let intersecting = bbox_gap <= 1e-6 && min_dist <= 1e-4;
@@ -68,8 +80,8 @@ pub fn clearance(mesh_a: &Mesh, mesh_b: &Mesh) -> Result<ClearanceReport> {
 /// Section specification for a 2D cross-section cut.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SectionSpec {
-    pub axis: usize,   // 0=X, 1=Y, 2=Z
-    pub value: f64,    // plane position in mm
+    pub axis: usize, // 0=X, 1=Y, 2=Z
+    pub value: f64,  // plane position in mm
 }
 
 /// Result of a 2D section cut: loop of line segments in the cutting plane.
@@ -78,7 +90,7 @@ pub struct SectionResult {
     pub axis: usize,
     pub value: f64,
     pub segments: Vec<[[f64; 2]; 2]>, // line segments in the plane's 2D coords
-    pub area_mm2: f64,                 // approximate area of kept side
+    pub area_mm2: f64,                // approximate area of kept side
 }
 
 /// Compute a 2D cross-section at a plane.
@@ -151,14 +163,14 @@ pub fn section(mesh: &Mesh, spec: SectionSpec) -> Result<SectionResult> {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PartFeatures {
     pub name: String,
-    pub genus: i32,                    // Euler genus (0 = sphere-like)
-    pub symmetry: Vec<String>,         // detected symmetry axes
+    pub genus: i32,            // Euler genus (0 = sphere-like)
+    pub symmetry: Vec<String>, // detected symmetry axes
     pub min_wall_thickness_mm: f64,
-    pub p01_wall_thickness_mm: f64,    // 1st percentile wall thickness
+    pub p01_wall_thickness_mm: f64, // 1st percentile wall thickness
     pub median_wall_thickness_mm: f64,
-    pub planes: usize,                 // count of planar faces
-    pub bores: usize,                  // count of cylindrical bores
-    pub bosses: usize,                 // count of cylindrical bosses
+    pub planes: usize, // count of planar faces
+    pub bores: usize,  // count of cylindrical bores
+    pub bosses: usize, // count of cylindrical bosses
     pub watertight: bool,
     pub winding_consistent: bool,
 }
@@ -177,7 +189,8 @@ pub fn features(mesh: &Mesh, name: &str) -> Result<PartFeatures> {
     for f in &mesh.faces {
         let vs = [f.a, f.b, f.c];
         for i in 0..3 {
-            let a = vs[i]; let b = vs[(i + 1) % 3];
+            let a = vs[i];
+            let b = vs[(i + 1) % 3];
             edges.insert((a.min(b), a.max(b)));
         }
     }
@@ -199,9 +212,15 @@ pub fn features(mesh: &Mesh, name: &str) -> Result<PartFeatures> {
     // Symmetry: check if bbox is roughly cubic along axes (very rough)
     let mut symmetry = Vec::new();
     let eps = 0.01;
-    if (size.x - size.y).abs() < eps * max_dim { symmetry.push("XY".to_string()); }
-    if (size.y - size.z).abs() < eps * max_dim { symmetry.push("YZ".to_string()); }
-    if (size.x - size.z).abs() < eps * max_dim { symmetry.push("XZ".to_string()); }
+    if (size.x - size.y).abs() < eps * max_dim {
+        symmetry.push("XY".to_string());
+    }
+    if (size.y - size.z).abs() < eps * max_dim {
+        symmetry.push("YZ".to_string());
+    }
+    if (size.x - size.z).abs() < eps * max_dim {
+        symmetry.push("XZ".to_string());
+    }
 
     Ok(PartFeatures {
         name: name.to_string(),
@@ -270,7 +289,10 @@ pub fn lint(meshes: &[(String, Mesh)]) -> Result<Vec<LintReport>> {
                 hint: Some("check transforms before this part".to_string()),
             });
         }
-        let thin: Vec<f64> = [size.x, size.y, size.z].into_iter().filter(|&d| 0.0 < d && d < 0.8).collect();
+        let thin: Vec<f64> = [size.x, size.y, size.z]
+            .into_iter()
+            .filter(|&d| 0.0 < d && d < 0.8)
+            .collect();
         if !thin.is_empty() {
             reports.push(LintReport {
                 part: Some(name.clone()),
@@ -300,7 +322,10 @@ mod tests {
     #[test]
     fn clearance_separate_boxes() {
         let a = box_mesh(Vec3::new(10.0, 10.0, 10.0));
-        let b = transform::translate(&box_mesh(Vec3::new(10.0, 10.0, 10.0)), Vec3::new(25.0, 0.0, 0.0));
+        let b = transform::translate(
+            &box_mesh(Vec3::new(10.0, 10.0, 10.0)),
+            Vec3::new(25.0, 0.0, 0.0),
+        );
         let c = clearance(&a, &b).unwrap();
         assert!(!c.intersecting);
         assert!(c.gap_mm > 0.0);
@@ -310,7 +335,10 @@ mod tests {
     #[test]
     fn clearance_overlapping_boxes() {
         let a = box_mesh(Vec3::new(10.0, 10.0, 10.0));
-        let b = transform::translate(&box_mesh(Vec3::new(10.0, 10.0, 10.0)), Vec3::new(5.0, 0.0, 0.0));
+        let b = transform::translate(
+            &box_mesh(Vec3::new(10.0, 10.0, 10.0)),
+            Vec3::new(5.0, 0.0, 0.0),
+        );
         let c = clearance(&a, &b).unwrap();
         // Overlap expected (gap 0 or negative)
         assert!(c.intersecting || c.gap_mm <= 5.0);
@@ -319,7 +347,14 @@ mod tests {
     #[test]
     fn section_cuts_box() {
         let m = box_mesh(Vec3::new(10.0, 10.0, 10.0));
-        let s = section(&m, SectionSpec { axis: 2, value: 0.0 }).unwrap();
+        let s = section(
+            &m,
+            SectionSpec {
+                axis: 2,
+                value: 0.0,
+            },
+        )
+        .unwrap();
         assert_eq!(s.axis, 2);
         assert!((s.value - 0.0).abs() < 1e-6);
         // Section through center should produce segments

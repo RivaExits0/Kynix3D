@@ -2,8 +2,10 @@
 //! The scene is the single source of truth. Every command reads scene.json,
 //! applies a change, and writes it back.
 
-use crate::math::Vec3;
 use crate::errors::{KynixError, Result};
+use crate::math::{Axis, Vec3};
+use crate::mesh::Mesh;
+use crate::primitives::{Primitive, PrimitiveParams};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
@@ -16,18 +18,82 @@ pub const SCENE_FILE: &str = "scene.json";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op")]
 pub enum Operation {
-    Add { name: String, primitive: String, params: serde_json::Value, color: Option<String> },
-    Subtract { target: String, tool: String },
-    Union { target: String, tool: String },
-    Intersect { target: String, tool: String },
-    Move { name: String, by: [f64; 3] },
-    Rotate { name: String, deg: f64, #[serde(skip_serializing_if = "Option::is_none")] axis: Option<String>, #[serde(skip_serializing_if = "Option::is_none")] pivot: Option<[f64; 3]> },
-    Scale { name: String, factor: f64, #[serde(skip_serializing_if = "Option::is_none")] pivot: Option<[f64; 3]> },
-    Rename { old: String, new: String },
-    Duplicate { old: String, new: String },
-    Delete { name: String },
-    Color { name: String, color: Option<String> },
-    Keyframe { name: String, frame: u32, #[serde(skip_serializing_if = "Option::is_none")] loc: Option<[f64; 3]>, #[serde(skip_serializing_if = "Option::is_none")] rot: Option<KeyframeRot>, #[serde(skip_serializing_if = "Option::is_none")] scale: Option<f64> },
+    Add {
+        name: String,
+        primitive: String,
+        params: serde_json::Value,
+        color: Option<String>,
+    },
+    Subtract {
+        target: String,
+        tool: String,
+    },
+    Union {
+        target: String,
+        tool: String,
+    },
+    Intersect {
+        target: String,
+        tool: String,
+    },
+    Move {
+        name: String,
+        by: [f64; 3],
+    },
+    Rotate {
+        name: String,
+        deg: f64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        axis: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pivot: Option<[f64; 3]>,
+    },
+    Scale {
+        name: String,
+        factor: f64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pivot: Option<[f64; 3]>,
+    },
+    Rename {
+        old: String,
+        new: String,
+    },
+    Duplicate {
+        old: String,
+        new: String,
+    },
+    Delete {
+        name: String,
+    },
+    Color {
+        name: String,
+        color: Option<String>,
+    },
+    Keyframe {
+        name: String,
+        frame: u32,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        loc: Option<[f64; 3]>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        rot: Option<KeyframeRot>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        scale: Option<f64>,
+    },
+    Chamfer {
+        distance: f64,
+        angle: f64,
+    },
+    Bevel {
+        radius: f64,
+        angle: f64,
+        segments: usize,
+    },
+    Shell {
+        thickness: f64,
+    },
+    Subdivide {
+        iterations: usize,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -90,11 +156,13 @@ impl Scene {
     /// Load a scene from a JSON file.
     pub fn load(path: &Path) -> Result<Scene> {
         if !path.is_file() {
-            return Err(KynixError::SceneNotFound { path: path.display().to_string() });
+            return Err(KynixError::SceneNotFound {
+                path: path.display().to_string(),
+            });
         }
         let content = std::fs::read_to_string(path)?;
-        let mut scene: Scene = serde_json::from_str(&content)
-            .map_err(|e| KynixError::CorruptedScene {
+        let mut scene: Scene =
+            serde_json::from_str(&content).map_err(|e| KynixError::CorruptedScene {
                 path: path.display().to_string(),
                 reason: e.to_string(),
             })?;
@@ -119,14 +187,22 @@ impl Scene {
         let mut parts: HashMap<String, PartDef> = HashMap::new();
         for op in self.operations.iter().take(self.history_index) {
             match op {
-                Operation::Add { name, primitive, params, color } => {
-                    parts.insert(name.clone(), PartDef {
-                        name: name.clone(),
-                        primitive: primitive.clone(),
-                        params: params.clone(),
-                        color: color.clone(),
-                        backend: Some(self.backend.clone()),
-                    });
+                Operation::Add {
+                    name,
+                    primitive,
+                    params,
+                    color,
+                } => {
+                    parts.insert(
+                        name.clone(),
+                        PartDef {
+                            name: name.clone(),
+                            primitive: primitive.clone(),
+                            params: params.clone(),
+                            color: color.clone(),
+                            backend: Some(self.backend.clone()),
+                        },
+                    );
                 }
                 Operation::Duplicate { old, new } => {
                     if let Some(pd) = parts.get(old) {
@@ -149,7 +225,9 @@ impl Scene {
                         pd.color = color.clone();
                     }
                 }
-                Operation::Subtract { tool, .. } | Operation::Union { tool, .. } | Operation::Intersect { tool, .. } => {
+                Operation::Subtract { tool, .. }
+                | Operation::Union { tool, .. }
+                | Operation::Intersect { tool, .. } => {
                     parts.remove(tool);
                 }
                 _ => {}
@@ -193,6 +271,91 @@ impl Scene {
         } else {
             false
         }
+    }
+
+    /// Build all active parametric parts and replay the operation log.
+    pub fn build_meshes(&self) -> Result<Vec<(String, Mesh)>> {
+        let mut meshes: HashMap<String, Mesh> = HashMap::new();
+        for (name, pd) in &self.parts {
+            let primitive = match pd.primitive.as_str() {
+                "cube" | "box" => Primitive::Box,
+                "cylinder" => Primitive::Cylinder,
+                "sphere" => Primitive::Sphere,
+                "cone" => Primitive::Cone,
+                "torus" => Primitive::Torus,
+                "wedge" => Primitive::Wedge,
+                "pipe" => Primitive::Pipe,
+                "polygon" | "extrude_polygon" => Primitive::ExtrudePolygon,
+                "revolve" => Primitive::Revolve,
+                other => {
+                    return Err(KynixError::UnknownPrimitive {
+                        primitive: other.to_string(),
+                    })
+                }
+            };
+            let mut raw_params = pd.params.clone();
+            if let Some(obj) = raw_params.as_object_mut() {
+                obj.insert("primitive".to_string(), serde_json::to_value(&primitive)?);
+            }
+            let params: PrimitiveParams = serde_json::from_value(raw_params)
+                .map_err(|e| KynixError::other(format!("invalid params for {}: {}", name, e)))?;
+            let mut mesh = params.build()?;
+            mesh.name = name.clone();
+            meshes.insert(name.clone(), mesh);
+        }
+        for op in self.operations.iter().take(self.history_index) {
+            match op {
+                Operation::Move { name, by } => {
+                    if let Some(m) = meshes.get_mut(name) {
+                        *m = crate::transform::translate(m, Vec3::from_array(*by));
+                    }
+                }
+                Operation::Rotate {
+                    name, deg, axis, ..
+                } => {
+                    if let Some(m) = meshes.get_mut(name) {
+                        let a = axis
+                            .as_deref()
+                            .and_then(|s| Axis::from_str(s).ok())
+                            .unwrap_or(Axis::Z);
+                        *m = crate::transform::rotate(m, a, *deg);
+                    }
+                }
+                Operation::Scale { name, factor, .. } => {
+                    if let Some(m) = meshes.get_mut(name) {
+                        *m = crate::transform::scale(m, *factor)?;
+                    }
+                }
+                Operation::Chamfer { distance, angle } => {
+                    for m in meshes.values_mut() {
+                        *m = crate::modify::chamfer(m, *distance, *angle)?;
+                    }
+                }
+                Operation::Bevel {
+                    radius,
+                    angle,
+                    segments,
+                } => {
+                    for m in meshes.values_mut() {
+                        *m = crate::modify::bevel(m, *radius, *angle, *segments)?;
+                    }
+                }
+                Operation::Shell { thickness } => {
+                    for m in meshes.values_mut() {
+                        *m = crate::modify::shell(m, *thickness)?;
+                    }
+                }
+                Operation::Subdivide { iterations } => {
+                    for m in meshes.values_mut() {
+                        *m = crate::modify::subdivide_catmull_clark(m, *iterations)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut out: Vec<_> = meshes.into_iter().collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(out)
     }
 }
 
