@@ -1,4 +1,4 @@
-"""Export a model to STL / STEP / GLB / OBJ.
+"""Export a model to STL / STEP / GLB / OBJ / 3MF.
 
 Mesh formats (STL, GLB, OBJ) work on both backends. STEP needs exact CAD
 solids, so it requires the build123d backend and fails with a clear
@@ -17,9 +17,9 @@ from .model import Model
 
 _SUFFIX_TO_FORMAT = {
     ".stl": "stl", ".step": "step", ".stp": "step",
-    ".glb": "glb", ".obj": "obj",
+    ".glb": "glb", ".obj": "obj", ".3mf": "3mf",
 }
-_FORMATS = ("stl", "step", "glb", "obj")
+_FORMATS = ("stl", "step", "glb", "obj", "3mf")
 
 
 def _resolve_format(output: Path, fmt: str | None) -> str:

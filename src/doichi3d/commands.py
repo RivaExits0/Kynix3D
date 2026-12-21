@@ -382,10 +382,89 @@ def cmd_history(args) -> int:
 
 # -- check (validate) ------------------------------------------------------
 
+def _overlap_axes(a, b, gap: float) -> list[tuple[int, float]]:
+    """Return positive overlap depth for each axis, including a safety gap."""
+    alo, ahi = a.bbox
+    blo, bhi = b.bbox
+    result = []
+    for axis in range(3):
+        depth = min(ahi[axis], bhi[axis]) - max(alo[axis], blo[axis])
+        if depth > 0:
+            result.append((axis, depth + gap))
+    return result
+
+
+def _solid_intersection_volume(a, b) -> float:
+    """Return actual mesh intersection volume; bbox overlap alone is not enough."""
+    try:
+        import trimesh
+        inter = trimesh.boolean.intersection(
+            [a.to_mesh(), b.to_mesh()], engine="manifold", check_volume=False)
+        return abs(float(inter.volume)) if hasattr(inter, "volume") else 0.0
+    except Exception:
+        return 0.0
+
+
+def auto_repair_overlaps(scene: Scene, gap: float = 0.25, max_moves: int = 200) -> list[dict[str, Any]]:
+    """Separate intersecting parts and record every translation in history."""
+    if gap < 0:
+        raise DoichiError("repair gap must be >= 0")
+    moved: list[dict[str, Any]] = []
+    for _ in range(max_moves):
+        shapes = _build_all(scene)
+        names = [n for n in scene.part_names() if n in shapes]
+        found = None
+        for i, left_name in enumerate(names):
+            for right_name in names[i + 1:]:
+                overlaps = _overlap_axes(shapes[left_name], shapes[right_name], gap)
+                # A bbox overlap is only a broad-phase candidate.  Do not move
+                # parts that merely touch or whose boxes overlap while the
+                # solids themselves do not (rings, emitters and decorations).
+                if overlaps:
+                    if _solid_intersection_volume(
+                        shapes[left_name], shapes[right_name]) <= 1e-7:
+                        continue
+                    axis, distance = min(overlaps, key=lambda item: item[1])
+                    llo, lhi = shapes[left_name].bbox
+                    rlo, rhi = shapes[right_name].bbox
+                    lcenter = (llo[axis] + lhi[axis]) / 2.0
+                    rcenter = (rlo[axis] + rhi[axis]) / 2.0
+                    direction = 1.0 if rcenter >= lcenter else -1.0
+                    by = [0.0, 0.0, 0.0]
+                    by[axis] = direction * distance
+                    found = (left_name, right_name, axis, by)
+                    break
+            if found:
+                break
+        if not found:
+            break
+        left_name, right_name, axis, by = found
+        scene.operations.append({"op": "move", "name": right_name, "by": by})
+        scene.history_index = len(scene.operations)
+        moved.append({"anchor": left_name, "part": right_name, "axis": axis, "by": by})
+    return moved
+
+
+def cmd_repair(args) -> int:
+    scene = _load_scene(args.scene, args.project)
+    moved = auto_repair_overlaps(scene, gap=float(args.gap), max_moves=int(args.max_moves))
+    _save_scene(scene, args.scene, args.project)
+    result = {"name": scene.name, "moves": moved, "count": len(moved)}
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        print(f"repaired {len(moved)} overlap(s) in {scene.name}")
+    return 0
+
+
 def cmd_check(args) -> int:
     from .validate import validate_model
 
     scene = _load_scene(args.scene, args.project)
+    if args.repair:
+        moved = auto_repair_overlaps(scene, gap=float(args.gap), max_moves=int(args.max_moves))
+        if moved:
+            _save_scene(scene, args.scene, args.project)
     model = _build_model(scene)
     report = validate_model(model, strict=args.strict)
     if args.json:
@@ -707,4 +786,3 @@ def cmd_serve(args) -> int:
         print(f"error: viewer server not available: {exc}", file=sys.stderr)
         return 2
     return start_server(args)
-

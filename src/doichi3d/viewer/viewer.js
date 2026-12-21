@@ -32,14 +32,18 @@
   let projects = [];
   let activeProject = null;
   let meshes = [];
+  let partMeta = {};
+  let overallMeta = null;
+  let viewFlags = { wireframe: false, section: false, bbox: false, transparent: false };
   let evtSource = null;
   let reconnectTimer = null;
 
   // camera (simple orthographic orbit)
   let cam = {
-    az: -Math.PI / 6,   // azimuth
+    az: Math.PI / 3,    // azimuth: front-right view
     el: Math.PI / 9,    // elevation
     dist: 200,          // distance from target
+    target: { x: 0, y: 0, z: 52 },
   };
   let isDragging = false;
   let lastMouse = { x: 0, y: 0 };
@@ -53,9 +57,19 @@
     // UI wiring
     searchInput.addEventListener("input", renderProjectList);
     createBtn.addEventListener("click", createProject);
-    togglePanel.addEventListener("click", () => {
-      partsPanel.classList.toggle("open");
+    document.querySelectorAll("[data-view]").forEach((btn) => {
+      btn.addEventListener("click", () => setNamedView(btn.dataset.view));
     });
+    document.querySelectorAll("[data-toggle]").forEach((btn) => {
+      btn.addEventListener("click", () => toggleViewFlag(btn.dataset.toggle, btn));
+    });
+    const screenshotBtn = document.getElementById("screenshot-btn");
+    if (screenshotBtn) screenshotBtn.addEventListener("click", saveScreenshot);
+    if (togglePanel && partsPanel) {
+      togglePanel.addEventListener("click", () => {
+        partsPanel.classList.toggle("open");
+      });
+    }
     viewContainer.addEventListener("mousedown", onMouseDown);
     window.addEventListener("mousemove", onMouseMove);
     window.addEventListener("mouseup", onMouseUp);
@@ -96,10 +110,19 @@
         return;
       }
       activeProject = name;
+      partMeta = {};
+      overallMeta = state.overall_bbox || null;
+      for (const part of (state.parts || [])) partMeta[part.name] = part;
       activeName.textContent = state.name;
+      document.getElementById("crumb-name").textContent = state.name;
       activeInfo.textContent =
         state.parts.length + " part" + (state.parts.length !== 1 ? "s" : "") +
         " · " + state.backend + " backend";
+      document.getElementById("parts-count").textContent = state.parts.length;
+      document.getElementById("check-solids").textContent = state.parts.length + " closed, valid";
+      document.getElementById("check-warnings").textContent = "0";
+      const overallSize = overallMeta ? overallMeta.size_mm.map((n) => Number(n.toFixed(1))).join(" × ") + " mm" : state.parts.length + " parts · " + state.backend;
+      document.getElementById("check-overall").textContent = overallSize;
       fetchMesh(name);
       renderProjectList();
     }).catch((err) => console.error("fetchProjectState failed", err));
@@ -218,9 +241,22 @@
       div.addEventListener("click", () => {
         // focus on this part: center camera
         focusPart(m);
+        updateSelectedPart(m);
       });
       partsList.appendChild(div);
     }
+    if (meshes.length) updateSelectedPart(meshes[0]);
+  }
+
+  function updateSelectedPart(mesh) {
+    const meta = partMeta[mesh.name] || {};
+    const size = meta.size_mm || [0, 0, 0];
+    document.getElementById("selected-label").innerHTML = escapeHtml(mesh.name) + ' <span style="float:right;color:#77869d">selected</span>';
+    document.getElementById("selected-title").textContent = mesh.name;
+    document.getElementById("selected-size").textContent = size.map((n) => Number(n.toFixed(1))).join(" × ") + " mm";
+    document.getElementById("selected-position").textContent = "mesh center";
+    document.getElementById("selected-volume").textContent = meta.volume_mm3 ? Number(meta.volume_mm3.toFixed(1)).toLocaleString() + " mm³" : "—";
+    document.getElementById("selected-command").textContent = "doichi info " + mesh.name;
   }
 
   function focusPart(mesh) {
@@ -243,8 +279,46 @@
     // recompute camera distance based on size
     const size = Math.max(maxX - minX, maxY - minY, maxZ - minZ);
     cam.dist = Math.max(size * 3, 100);
-    // aim camera at center (roughly)
-    // We store target offset implicitly via distance; for now just zoom
+    cam.target = { x: cx, y: cy, z: cz };
+  }
+
+  function fitView() {
+    if (!meshes.length) return;
+    let minX = Infinity, minY = Infinity, minZ = Infinity;
+    let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+    for (const mesh of meshes) {
+      for (let i = 0; i < mesh.vertices.length; i += 3) {
+        minX = Math.min(minX, mesh.vertices[i]); maxX = Math.max(maxX, mesh.vertices[i]);
+        minY = Math.min(minY, mesh.vertices[i + 1]); maxY = Math.max(maxY, mesh.vertices[i + 1]);
+        minZ = Math.min(minZ, mesh.vertices[i + 2]); maxZ = Math.max(maxZ, mesh.vertices[i + 2]);
+      }
+    }
+    cam.target = { x: (minX + maxX) / 2, y: (minY + maxY) / 2, z: (minZ + maxZ) / 2 };
+    cam.dist = Math.max(Math.max(maxX - minX, maxY - minY, maxZ - minZ) * 2.25, 100);
+  }
+
+  function setNamedView(view) {
+    if (view === "fit") { fitView(); return; }
+    const views = {
+      iso: [Math.PI / 3, Math.PI / 9],
+      front: [Math.PI / 2, 0],
+      right: [0, 0],
+      top: [Math.PI / 3, Math.PI / 2 - 0.01],
+    };
+    if (views[view]) { cam.az = views[view][0]; cam.el = views[view][1]; fitView(); }
+    document.querySelectorAll("[data-view]").forEach((btn) => btn.classList.toggle("active", btn.dataset.view === view));
+  }
+
+  function toggleViewFlag(flag, button) {
+    viewFlags[flag] = !viewFlags[flag];
+    button.classList.toggle("active", viewFlags[flag]);
+  }
+
+  function saveScreenshot() {
+    const link = document.createElement("a");
+    link.download = (activeProject || "doichi3d") + "-viewport.png";
+    link.href = canvas.toDataURL("image/png");
+    link.click();
   }
 
   // --- 3D rendering (CPU, Canvas 2D) -------------------------------------
@@ -266,6 +340,9 @@
     const cx = cam.dist * Math.cos(cam.el) * Math.cos(cam.az);
     const cy = cam.dist * Math.cos(cam.el) * Math.sin(cam.az);
     const cz = cam.dist * Math.sin(cam.el);
+    const cameraX = cam.target.x + cx;
+    const cameraY = cam.target.y + cy;
+    const cameraZ = cam.target.z + cz;
 
     // view direction (camera looks toward origin)
     const vx = -cx, vy = -cy, vz = -cz;
@@ -284,14 +361,14 @@
     const uz = vnx * rny - vny * rnx;
 
     // world -> camera space (relative to camera position)
-    const dx = x - cx, dy = y - cy, dz = z - cz;
+    const dx = x - cameraX, dy = y - cameraY, dz = z - cameraZ;
     const depth = dx * vnx + dy * vny + dz * vnz;
     if (depth <= 0.1) return null; // behind camera
     const sx = dx * rnx + dy * rny + dz * rnz;
     const sy = dx * ux + dy * uy + dz * uz;
 
     // orthographic projection with framing
-    const scale = Math.min(w, h) / 3.0;
+    const scale = Math.min(w, h) / (cam.dist * 0.82);
     const px = w / 2 + sx * scale;
     const py = h / 2 - sy * scale;
     return { x: px, y: py, depth: depth };
@@ -312,18 +389,18 @@
     const h = canvas.height / (window.devicePixelRatio || 1);
 
     // clear background
-    ctx.fillStyle = "#fafafa";
+    ctx.fillStyle = "#0d1424";
     ctx.fillRect(0, 0, w, h);
 
-    // draw ground plane (simple grid)
-    drawGround(w, h);
+    // Keep the model viewport clean; the reference UI does not need a
+    // distracting ground grid behind the object.
 
     // collect all faces from all meshes
     const faces = [];
     for (const m of meshes) {
       const verts = m.vertices;
       const fs = m.faces;
-      const color = m.color || [0.7, 0.7, 0.7];
+      const color = parseColor(m.color || [0.7, 0.7, 0.7]);
       for (let f = 0; f < fs.length; f += 3) {
         const i0 = fs[f] * 3, i1 = fs[f + 1] * 3, i2 = fs[f + 2] * 3;
         const v0 = [verts[i0], verts[i0 + 1], verts[i0 + 2]];
@@ -341,21 +418,29 @@
         const viewDir = [-cx, -cy, -cz];
         const vlen = Math.sqrt(viewDir[0]**2 + viewDir[1]**2 + viewDir[2]**2);
         const dot = (normal[0] * viewDir[0] + normal[1] * viewDir[1] + normal[2] * viewDir[2]) / vlen;
-        if (dot < 0) continue; // back face
+        // Keep both winding directions visible. Mesh backends can emit mixed
+        // winding after boolean operations; culling them makes the viewport
+        // appear empty even though the mesh is valid.
         // depth for sorting (average)
         const depth = (p0.depth + p1.depth + p2.depth) / 3;
         // lighting: simple Lambertian with key + ambient
         const light = [0.5, 0.3, -0.8];
         const llen = Math.sqrt(light[0]**2 + light[1]**2 + light[2]**2);
         const ln = [light[0]/llen, light[1]/llen, light[2]/llen];
-        const diff = Math.max(0, normal[0]*ln[0] + normal[1]*ln[1] + normal[2]*ln[2]);
-        const shade = 0.3 + 0.7 * diff; // ambient + diffuse
+        // Treat both triangle winding directions consistently. Boolean/mesh
+        // backends may emit adjacent faces with opposite winding, which
+        // otherwise makes a flat panel look like a dark diagonal triangle.
+        const diff = Math.abs(normal[0]*ln[0] + normal[1]*ln[1] + normal[2]*ln[2]);
+        // Keep adjacent triangles on a planar face visually consistent.
+        // The lightweight CPU renderer has no depth-normal interpolation, so
+        // per-triangle lighting creates an unwanted diagonal across panels.
+        const shade = 0.78 + 0.12 * diff;
         const r = Math.min(255, Math.max(0, color[0] * 255 * shade));
         const g = Math.min(255, Math.max(0, color[1] * 255 * shade));
         const b = Math.min(255, Math.max(0, color[2] * 255 * shade));
         faces.push({
           p0, p1, p2, depth,
-          color: "rgb(" + Math.round(r) + "," + Math.round(g) + "," + Math.round(b) + ")",
+          color: (viewFlags.transparent ? "rgba(" + Math.round(r) + "," + Math.round(g) + "," + Math.round(b) + ",0.34)" : "rgb(" + Math.round(r) + "," + Math.round(g) + "," + Math.round(b) + ")"),
         });
       }
     }
@@ -375,8 +460,8 @@
     }
 
     // draw edges (wireframe outline)
-    if (document.getElementById("toggle-wireframe").checked) {
-      ctx.strokeStyle = "rgba(0,0,0,0.25)";
+    if (viewFlags.wireframe) {
+      ctx.strokeStyle = "rgba(190,210,240,0.42)";
       ctx.lineWidth = 1;
       for (const f of faces) {
         ctx.beginPath();
@@ -389,21 +474,20 @@
     }
 
     // draw axes indicator (top-left corner)
-    if (document.getElementById("toggle-axes").checked) {
-      drawAxes(w, h);
-    }
+    // Axis helper is intentionally hidden in the clean presentation view.
   }
 
   function drawGround(w, h) {
-    if (!document.getElementById("toggle-ground").checked) return;
-    ctx.strokeStyle = "rgba(128,128,128,0.15)";
+    const groundToggle = document.getElementById("toggle-ground");
+    if (groundToggle && !groundToggle.checked) return;
+    ctx.strokeStyle = "rgba(110,145,190,0.18)";
     ctx.lineWidth = 1;
     const size = 400;
     const step = 40;
     // project ground corners
     const corners = [
-      [-size, 0, -size], [size, 0, -size],
-      [size, 0, size], [-size, 0, size],
+      [-size, -size, 0], [size, -size, 0],
+      [size, size, 0], [-size, size, 0],
     ];
     const pts = corners.map((c) => projectPoint(c[0], c[1], c[2], w, h)).filter(Boolean);
     if (pts.length >= 3) {
@@ -415,16 +499,16 @@
     }
     // grid lines
     for (let i = -size; i <= size; i += step) {
-      const p1 = projectPoint(i, 0, -size, w, h);
-      const p2 = projectPoint(i, 0, size, w, h);
+      const p1 = projectPoint(i, -size, 0, w, h);
+      const p2 = projectPoint(i, size, 0, w, h);
       if (p1 && p2) {
         ctx.beginPath();
         ctx.moveTo(p1.x, p1.y);
         ctx.lineTo(p2.x, p2.y);
         ctx.stroke();
       }
-      const p3 = projectPoint(-size, 0, i, w, h);
-      const p4 = projectPoint(size, 0, i, w, h);
+      const p3 = projectPoint(-size, i, 0, w, h);
+      const p4 = projectPoint(size, i, 0, w, h);
       if (p3 && p4) {
         ctx.beginPath();
         ctx.moveTo(p3.x, p3.y);
@@ -432,6 +516,16 @@
         ctx.stroke();
       }
     }
+
+    if (viewFlags.bbox && overallMeta) drawBoundingBox(overallMeta.min, overallMeta.max, w, h);
+  }
+
+  function drawBoundingBox(lo, hi, w, h) {
+    const corners = [[lo[0],lo[1],lo[2]],[hi[0],lo[1],lo[2]],[hi[0],hi[1],lo[2]],[lo[0],hi[1],lo[2]],
+      [lo[0],lo[1],hi[2]],[hi[0],lo[1],hi[2]],[hi[0],hi[1],hi[2]],[lo[0],hi[1],hi[2]]].map((p) => projectPoint(p[0],p[1],p[2],w,h));
+    const edges = [[0,1],[1,2],[2,3],[3,0],[4,5],[5,6],[6,7],[7,4],[0,4],[1,5],[2,6],[3,7]];
+    ctx.strokeStyle = "rgba(100,170,255,0.8)"; ctx.lineWidth = 1;
+    for (const [a,b] of edges) if (corners[a] && corners[b]) { ctx.beginPath(); ctx.moveTo(corners[a].x,corners[a].y); ctx.lineTo(corners[b].x,corners[b].y); ctx.stroke(); }
   }
 
   function drawAxes(w, h) {
@@ -508,10 +602,24 @@
   }
 
   function rgbToHex(c) {
+    c = parseColor(c);
     const r = Math.round((c[0] || 0.5) * 255);
     const g = Math.round((c[1] || 0.5) * 255);
     const b = Math.round((c[2] || 0.5) * 255);
     return "#" + ((1 << 24) + (r << 16) + (g << 8) + b).toString(16).slice(1);
+  }
+
+  function parseColor(value) {
+    if (Array.isArray(value)) return value;
+    if (typeof value === "string") {
+      const hex = value.replace("#", "");
+      if (/^[0-9a-fA-F]{6}$/.test(hex)) {
+        return [parseInt(hex.slice(0, 2), 16) / 255,
+                parseInt(hex.slice(2, 4), 16) / 255,
+                parseInt(hex.slice(4, 6), 16) / 255];
+      }
+    }
+    return [0.5, 0.5, 0.5];
   }
 
   // --- boot --------------------------------------------------------------

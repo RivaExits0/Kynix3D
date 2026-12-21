@@ -26,7 +26,9 @@ classifiers = [
 # solids and STEP export. See README "Honest limitations".
 dependencies = [
     "numpy>=1.26",
+    "scipy>=1.10",
     "trimesh>=4.0",
+    "networkx>=3.0",
     "manifold3d>=3.1",
     "shapely>=2.0",
     "matplotlib>=3.8",

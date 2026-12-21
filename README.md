@@ -105,6 +105,7 @@ User errors print a one-line `error: ...` message to stderr and exit with code `
 | `doichi3d views MODEL -o PNG` | Render a 3×3 contact-sheet PNG (multiple angles in one image). | `--size WIDTHxHEIGHT` (default `1500x1100`); `--only`, `--hide`, `--highlight` as above |
 | `doichi3d validate MODEL` | Check the model is a real, closed solid: per-part watertight/winding, zero volume or degenerate size, empty parts, plus warnings for thin features (< 0.8 mm) and (best-effort) significant part overlaps. | `--json` for machine-readable output; `--strict` also fails on warnings |
 | `doichi3d info MODEL` | Print model/part dimensions, volumes, face counts and watertight status — or emit JSON for agents. | `--json` |
+| `doichi lint` | Validate an operation-log scene and fail on warnings. | `--json`; optional `--repair`, `--gap`, and `--max-moves` |
 | `doichi3d export MODEL -o OUT` | Export the model. Format is inferred from the `-o` extension unless `--format` is given. | `--format stl\|step\|glb\|obj`; `--fused` (union all parts into one solid) or `--per-part` (one file per part into the `-o` directory) — mutually exclusive |
 | `doichi3d doctor` | Print Python version, dependency versions, and the active backend; exits `1` if core dependencies are missing or the backend errors. | `--backend ...` to check a specific backend |
 
@@ -125,6 +126,7 @@ doichi3d render model.py -o section.png --clip z<12 --wireframe
 | STL | `export`, `build -o` | Mesh format; works on both backends. Multi-part assemblies are merged into one mesh. |
 | OBJ | `export`, `build -o` | Mesh format; works on both backends. |
 | GLB | `export`, `build -o` | Mesh scene; keeps part names where the format allows. Works on both backends. |
+| 3MF | `export`, `build -o` | 3D-printing archive format. Works on both backends. |
 | STEP (`.step` / `.stp`) | `export`, `build -o` | Exact CAD solids. **build123d backend only** — fails with a clear message on the mesh backend. |
 
 Export modes: assembly (default — parts stay separate where the format allows), `--fused` (union everything into one solid first), and `--per-part` (one file per named part).

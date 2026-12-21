@@ -18,7 +18,8 @@ Usage:
     doichi screenshot -o view.png [--view ...] [--only/--hide/--highlight]
     doichi views -o sheet.png
     doichi check [--json] [--strict]
-    doichi export -o out.stl|step|glb|obj [--fused | --per-part]
+    doichi lint [--json]
+    doichi export -o out.stl|step|glb|obj|3mf [--fused | --per-part]
     doichi undo | redo | history
     doichi batch commands.txt
 
@@ -34,7 +35,7 @@ import sys
 from pathlib import Path
 
 from .commands import (
-    cmd_add, cmd_batch, cmd_check, cmd_color,
+    cmd_add, cmd_batch, cmd_check, cmd_color, cmd_repair,
     cmd_delete, cmd_duplicate, cmd_export, cmd_history,
     cmd_info, cmd_init as cmd_create,
     cmd_intersect, cmd_list, cmd_move, cmd_redo, cmd_rename,
@@ -327,14 +328,38 @@ def build_parser() -> argparse.ArgumentParser:
     p_check.add_argument("--json", action="store_true")
     p_check.add_argument("--strict", action="store_true",
                          help="treat warnings as failures")
+    p_check.add_argument("--repair", action="store_true",
+                         help="automatically separate overlapping parts")
+    p_check.add_argument("--gap", type=float, default=0.25,
+                         help="minimum clearance in mm (default: 0.25)")
+    p_check.add_argument("--max-moves", type=int, default=200,
+                         dest="max_moves", help="repair move limit")
     p_check.set_defaults(func=cmd_check)
+
+    # lint: strict validation with a short, agent-friendly name
+    p_lint = sub.add_parser("lint", help="validate geometry and fail on warnings")
+    _add_common(p_lint)
+    p_lint.add_argument("--json", action="store_true")
+    p_lint.add_argument("--repair", action="store_true",
+                        help="automatically separate overlapping parts")
+    p_lint.add_argument("--gap", type=float, default=0.25)
+    p_lint.add_argument("--max-moves", type=int, default=200, dest="max_moves")
+    p_lint.set_defaults(func=cmd_check, strict=True)
+
+    # repair
+    p_repair = sub.add_parser("repair", help="automatically separate overlapping parts")
+    _add_common(p_repair)
+    p_repair.add_argument("--json", action="store_true")
+    p_repair.add_argument("--gap", type=float, default=0.25)
+    p_repair.add_argument("--max-moves", type=int, default=200, dest="max_moves")
+    p_repair.set_defaults(func=cmd_repair)
 
     # export
     p_exp = sub.add_parser("export", help="export to STL/STEP/GLB/OBJ")
     _add_common(p_exp)
     p_exp.add_argument("-o", "--output", required=True,
                        help="output file (or dir with --per-part)")
-    p_exp.add_argument("--format", choices=("stl", "step", "glb", "obj"),
+    p_exp.add_argument("--format", choices=("stl", "step", "glb", "obj", "3mf"),
                        default=None, help="format (inferred from extension)")
     mode = p_exp.add_mutually_exclusive_group()
     mode.add_argument("--fused", action="store_true",

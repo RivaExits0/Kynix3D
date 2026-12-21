@@ -12,7 +12,7 @@ import os
 import queue
 import threading
 import time
-from http.server import HTTPServer, BaseHTTPRequestHandler
+from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +27,7 @@ from .errors import DoichiError
 _VIEWER_DIR = Path(__file__).parent / "viewer"
 _clients: list[queue.Queue] = []
 _clients_lock = threading.Lock()
-_server: HTTPServer | None = None
+_server: ThreadingHTTPServer | None = None
 _server_thread: threading.Thread | None = None
 
 
@@ -56,20 +56,31 @@ def _project_state(name: str, ws_dir: Path) -> dict[str, Any] | None:
     scene = Scene.load(scene_path)
     shapes = _build_all(scene)
     parts = []
+    overall_lo = [float("inf"), float("inf"), float("inf")]
+    overall_hi = [float("-inf"), float("-inf"), float("-inf")]
     for pname in scene.part_names():
         shape = shapes[pname]
         lo, hi = shape.bbox
         size = [hi[i] - lo[i] for i in range(3)]
+        for i in range(3):
+            overall_lo[i] = min(overall_lo[i], lo[i])
+            overall_hi[i] = max(overall_hi[i], hi[i])
         parts.append({
             "name": pname,
             "size_mm": [round(v, 3) for v in size],
             "volume_mm3": round(shape.volume_mm3, 3),
             "color": scene.parts[pname].color,
         })
+    overall_size = [overall_hi[i] - overall_lo[i] for i in range(3)] if parts else [0.0, 0.0, 0.0]
     return {
         "name": scene.name,
         "backend": scene.backend,
         "parts": parts,
+        "overall_bbox": {
+            "min": [round(v, 3) for v in overall_lo] if parts else [0.0, 0.0, 0.0],
+            "max": [round(v, 3) for v in overall_hi] if parts else [0.0, 0.0, 0.0],
+            "size_mm": [round(v, 3) for v in overall_size],
+        },
         "operations": len(scene.operations),
         "history_index": scene.history_index,
     }
@@ -256,7 +267,9 @@ def start_server(args) -> int:
     import socket
     while True:
         try:
-            _server = HTTPServer((host, port), _Handler)
+            # SSE keeps one request open; a threaded server is required so API
+            # calls and mesh loading can continue while the browser is connected.
+            _server = ThreadingHTTPServer((host, port), _Handler)
             break
         except OSError:
             port += 1
